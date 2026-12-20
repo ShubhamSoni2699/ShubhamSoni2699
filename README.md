@@ -9,119 +9,126 @@
 <a href="https://stackoverflow.com/users/21527928#gh-dark-mode-only"><img alt="Stack Overflow" src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/link-stackoverflow-dark.svg" height="44"></a>
 <a href="https://stackoverflow.com/users/21527928#gh-light-mode-only"><img alt="Stack Overflow" src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/link-stackoverflow-light.svg" height="44"></a>
 
-I design circuit boards, write the firmware that runs on them and add camera-based vision when a device needs to see. At Neuroequilibrium in Jaipur, I build hardware and firmware for medical diagnostic devices. My degree is in mechanical engineering, and I made MEP and BIM models before I moved to R&D. Ask me about ESP32 firmware, KiCad layouts or Raspberry Pi vision.
+I design circuit boards, write the firmware that runs on them and add camera-based vision when a device needs to see. At Neuroequilibrium in Jaipur, I build hardware and firmware for medical diagnostic devices. My degree is in mechanical engineering. Ask me about ESP32 firmware, KiCad layouts or Raspberry Pi vision.
 
 ## Projects
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-water-bowls-dark.svg">
+  <img alt="Animation of the water-bowl installation: five big bowls of water stand on the floor in two staggered rows. At power-on the bowls light up one by one in their own colours, then all of them show red, green and blue, and then they glow warm white. A finger dips into one bowl after another: the touched bowl changes to its own colour, ripples spread on the water and a note rises, then the bowl fades back to warm white." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-water-bowls-light.svg" width="100%">
+</picture>
+
+### Interactive water-bowl music installation
+
+*Dec 2026. With my team.*
+
+An interactive music installation of large water bowls. When a visitor touches the water, the bowl plays a sound and lights up in its own colour.
+
+- 13 sound modes and 30 instruments, including the jal tarang, an Indian instrument played on bowls of water
+- A phone dashboard to set up and tune the bowls
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-photo-wall-dark.svg">
-  <img alt="How the LED photo wall works: a webcam watches a floor zone, a Raspberry Pi 4 counts the people with YOLOv8n and sends the count over Wi-Fi to an ESP32, and the ESP32 drops one lit block per person into a wall of 24 boxes." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-photo-wall-light.svg" width="100%">
+  <img alt="Animation of the LED photo wall: a camera counts the people who step into the floor zone, and a display shows the count. The wall has 24 boxes in rows of 7, 6, 5, 5 and 1 from the bottom. For each person, a piece of four boxes falls into the wall row by row and flashes when it lands. Six pieces fill the wall." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-photo-wall-light.svg" width="100%">
 </picture>
 
 ### Interactive LED photo wall
 
-*Nov – Dec 2026. Raspberry Pi vision and ESP32 firmware.*
+*Nov – Dec 2026.*
 
-The controller and software for a 24-box LED photo wall. A webcam counts people in a floor zone, and one falling block drops per person, up to six.
+An interactive LED photo wall of 24 light boxes. A camera counts the people in a floor zone, and for each person, a block of four boxes falls into place. Six blocks complete the wall.
 
-- YOLOv8n person detection on a Raspberry Pi 4
-- An ESP32 drives more than 3,000 LEDs over Wi-Fi
-- 213 automated tests
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-color-connect-dark.svg">
-  <img align="right" width="38%" alt="Three Color Connect cubes: two touch on pogo pins and pass a colour, and the third talks to them over ESP-NOW." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-color-connect-light.svg">
-</picture>
-
-### Color Connect
-
-*Oct – Nov 2026. Motion-sensing ESP32 cubes.*
-
-Electronics, firmware, ESP-NOW radio and a pogo-pin contact protocol. When cubes touch, the one that moved farthest passes its colour on. There is no master cube, so more cubes can join.
-
-- Colour transfer in about 2 s on the three-cube prototype
-- 376 automated checks under AddressSanitizer and UBSan
-- Flash tools and a 40-page prototype guide
-
-<br clear="right">
+- Each block falls one row at a time and flashes when it lands
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-colour-detector-dark.svg">
-  <img align="right" width="38%" alt="A camera looks at a plaid shirt, a Raspberry Pi 4 finds its main colour in about 70 ms and a WS2811 LED strip shows that colour." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-colour-detector-light.svg">
+  <img alt="Animation of the clothing colour detector: a gateway of 25 light boxes, with two pillars of 4 boxes, a lintel of 3 boxes on top and steps of 3, 2, 1 and 1 boxes on each side. Three visitors walk up to it in turn, in a red plaid shirt, a blue shirt and a green striped shirt. A camera on the left pillar reads the main colour of each shirt, and the gateway changes to that colour: the new colour starts at the foot of each pillar and spreads up over the lintel and out along the steps. Then the visitor walks through the gateway." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-colour-detector-light.svg" width="100%">
 </picture>
 
 ### Clothing colour detector
 
-*Oct – Nov 2026. Raspberry Pi computer vision.*
+*Oct – Nov 2026.*
 
-Raspberry Pi 4, USB camera and WS2811 LED strip hardware, with MediaPipe and OpenCV detection, a custom SPI LED driver and a calibration web tool. It finds the main colour of a shirt, including plaid, in about 70 ms.
+An interactive gateway of 25 light boxes that takes the colour of a visitor's clothing. As a visitor walks up, a camera on the gateway finds the main colour of their shirt, and the whole gateway changes to that colour.
 
-- A CIEDE2000 steady-colour rule cut strip changes from 18–29 to 0 per minute
-- 154 automated tests
+- Works with plaid, checks and stripes: the colour that covers most of the shirt wins
+- Nine light colours. A white shirt makes the gateway white, and a black shirt makes it blue
+- The new colour spreads from the foot of each pillar over the whole gateway, and holds until the next visitor
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-color-connect-dark.svg">
+  <img align="right" width="38%" alt="Animation of the Color Connect cubes: a red cube slides over and touches a blue cube, and right after the touch the blue cube turns red. A third cube waits beside them." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-color-connect-light.svg">
+</picture>
+
+### Color Connect
+
+*Oct – Nov 2026.*
+
+Interactive light cubes that pass their colour on. When two cubes touch, the cube that moved farthest gives its colour to the other. No cube acts as a master, so more cubes can join the set.
 
 <br clear="right">
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-voice-assistant-dark.svg">
-  <img align="right" width="38%" alt="A microphone sends 16 kHz audio over I2S to an ESP32-S3, which sends it as one WAV file over an authenticated WebSocket to a Python server." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-voice-assistant-light.svg">
+  <img align="right" width="38%" alt="Animation of the push-to-talk voice assistant: a button is held while a voice waveform records, then the reply plays back as a second waveform." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-voice-assistant-light.svg">
 </picture>
 
-### ESP32-S3 push-to-talk voice assistant
+### Push-to-talk voice assistant
 
-*Oct – Nov 2026. ESP-IDF firmware.*
+*Oct – Nov 2026.*
 
-Records 16 kHz audio over I²S from a ReSpeaker Lite into a 1.5 MiB PSRAM buffer, sends it as one WAV over an authenticated WebSocket and plays the reply.
-
-- Python companion server with echo, fixed-reply and offline text-to-speech modes
-- 74 automated tests, including full 30 s and 45 s exchanges on a real WebSocket
+A voice assistant with a talk button. Hold the button and speak. When you release it, the device sends the recording to a companion app and plays the reply.
 
 <br clear="right">
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-line-follower-dark.svg">
-  <img align="right" width="38%" alt="Drawing of the 150 by 150 mm line follower controller board with six IR sensors, two ADCs, an ESP32 module and a motor driver." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-line-follower-light.svg">
+  <img align="right" width="38%" alt="Animation of the line follower robot: the robot drives round a closed track with curves and stays on the line." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/project-line-follower-light.svg">
 </picture>
 
-### Line follower robot controller PCB
+### Line follower robot controller
 
-*Aug – Oct 2026. KiCad 9.*
+*Aug – Oct 2026.*
 
-ESP32-WROOM-32D, six TCRT5000 IR sensors on two ADS1115 ADCs, a TB6612FNG motor driver, an INA219 power monitor, an MPU6050 IMU and CP2102N auto-programming.
-
-- 2S Li-ion power with a BMS and a TPS62132 buck converter
-- 2-layer 150 × 150 mm layout with fabrication Gerbers and a 3D model
+The control board for a robot that follows a line on the floor. The board reads the line, steers the robot and runs on a rechargeable battery.
 
 <br clear="right">
 
-**Earlier projects:** [Two-wheeler accident detection and alert system](https://github.com/ShubhamSoni2699/Arduino_Projects/tree/master/Accident_Alert) (2022; Arduino, C++, MPU6050, SIM800L) and Samaritan, a community SOS system for women's safety (2023; Kotlin, PHP, MySQL, ESP8266).
+**Earlier projects:** [Two-wheeler accident detection and alert system](https://github.com/ShubhamSoni2699/Arduino_Projects/tree/master/Accident_Alert) (2022) and Samaritan, a community SOS system for women's safety (2023).
 
 ## Experience
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/timeline-dark.svg">
-  <img alt="Timeline: B.Tech in Mechanical Engineering at SKIT, Jaipur, 2019 to 2023; MEP engineer at Pinnacle Infotech Solutions, January to July 2025; R&amp;D engineer at Neuroequilibrium since August 2025." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/timeline-light.svg" width="100%">
+  <img alt="Timeline: B.Tech in Mechanical Engineering at SKIT, Jaipur, 2019 to 2023; founder of Bhagya Tech Innovations since 2024; R&amp;D engineer at Neuroequilibrium since August 2025." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/timeline-light.svg" width="100%">
 </picture>
 
 ### R&D engineer, Neuroequilibrium
 
 *Aug 2025 – now.*
 
-- **Eye convergence tracker:** built hardware and software that measure objective convergence break points, in close agreement with subjective break reports.
-- **Foot pressure analysis:** developed hardware and software to measure and analyse foot pressure.
-- **Air caloric device:** wrote embedded firmware that shortened device cycle time and reduced bugs and operational issues during clinical use.
-- **Dynamic balance assessment:** developed microcontroller firmware for real-time data acquisition and precise motor control.
+I build the hardware, firmware and software of medical diagnostic devices.
 
-### MEP engineer, Pinnacle Infotech Solutions
+- Design measurement hardware and software that record patient data and turn it into results for clinicians
+- Write embedded firmware for devices in clinical use, with shorter cycle times and fewer faults
+- Build real-time data capture and precise motor control
+- Validate new measurements against established clinical tests
 
-*Jan – Jul 2025.*
+### Founder, Bhagya Tech Innovations
 
-- Created 2D and 3D BIM models in AutoCAD, Revit, Navisworks and PIVDC, plus shop drawings and fabrication deliverables for manufacturing.
+*2024 – now.*
+
+I founded Bhagya Tech Innovations to build software products for Indian businesses and families, and smart-home hardware.
+
+- **Export Invoice:** GST and export invoicing for Indian exporters. Enter an order once, and its buyer, item and shipment details carry over to the invoices, packing lists and supporting records. Bills in foreign currencies with exchange rates.
+- **Track-IT:** a family finance and investment tracker. It keeps the cash, stocks, SIPs and IPOs of each family member in one place, with an AI assistant that records transactions from plain sentences and an offline desktop app.
+- **SS4 smart switch:** a four-channel smart switch for Indian switchboards. It works with Home Assistant on the home network, with no cloud service, and its own buttons work without Wi-Fi.
 
 ## Tech stack
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/stack-dark.svg">
-  <img alt="Tech stack. Firmware: C, C++, ESP32, ESP-IDF, FreeRTOS, Arduino, Raspberry Pi; buses and links I2C, SPI, I2S, UART, Wi-Fi, ESP-NOW, WebSocket, OTA. Hardware and PCB: KiCad, 2-layer boards, Gerbers, IMU, ADC and IR sensors, current sensing, motor drivers, Li-ion and BMS. Vision and software: Python, OpenCV, MediaPipe, NumPy, YOLOv8, Linux, Docker, Git; tests with unittest, AddressSanitizer and UBSan. CAD and BIM: AutoCAD, Revit, Navisworks, FreeCAD." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/stack-light.svg" width="100%">
+  <img alt="Tech stack. Firmware: C, C++, ESP32, ESP-IDF, FreeRTOS, Arduino, Raspberry Pi; buses and links I2C, SPI, I2S, UART, Wi-Fi, ESP-NOW, WebSocket, OTA. Hardware and PCB: KiCad, 2-layer boards, Gerbers, IMU, ADC and IR sensors, current sensing, motor drivers, Li-ion and BMS. Vision and software: Python, OpenCV, MediaPipe, NumPy, YOLOv8, Linux, Docker, Git; tests with unittest, AddressSanitizer and UBSan." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/main/public/assets/profile/stack-light.svg" width="100%">
 </picture>
 
 <details>
@@ -142,13 +149,12 @@ Also: Socket.io, JWT, React Router, React Query, React Hook Form, Nodemon, Panda
 **B.Tech in Mechanical Engineering**, SKIT, Jaipur. 2019 – 2023, CGPA 8.75.
 
 - NPTEL: Python for Data Science; Introduction to Internet of Things
-- Runner-up, Robotics Club Ideathon, for a drowsiness-detection idea to prevent road accidents
 
 ## GitHub activity
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://streak-stats.demolab.com/?user=ShubhamSoni2699&hide_border=true&background=0d1117&stroke=30363d&ring=c83434&fire=e3b72e&currStreakNum=e6edf3&sideNums=e6edf3&currStreakLabel=f2eda1&sideLabels=9198a1&dates=9198a1">
-  <img alt="GitHub contribution streak for ShubhamSoni2699" src="https://streak-stats.demolab.com/?user=ShubhamSoni2699&hide_border=true&background=ffffff&stroke=d0d7de&ring=008400&fire=840000&currStreakNum=1f2328&sideNums=1f2328&currStreakLabel=840000&sideLabels=59636e&dates=59636e" height="160">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/output/activity-dark.svg">
+  <img alt="GitHub contributions in the last year: the total, the number of days with contributions, the longest streak and a heat map with one square per day. A GitHub Action updates it every six hours." src="https://raw.githubusercontent.com/ShubhamSoni2699/ShubhamSoni2699/output/activity-light.svg" width="100%">
 </picture>
 
 ---

@@ -1,30 +1,49 @@
 #!/usr/bin/env python3
 """Make the SVG images for the GitHub profile README.
 
-Design: two views of one design.
-    The dark images draw the profile the way a PCB layout editor shows a
-    board: red front copper, blue back copper, gold pads and pale-yellow
-    silkscreen. The light images draw the same content as a schematic sheet:
-    maroon symbols with pale-yellow bodies, green wires and teal labels.
+Design: the profile is drawn as a circuit board.
+    Every image uses the parts and conventions of PCB design tools. Four
+    themes give the same drawings different materials:
+
+      kicad      Dark: KiCad's PCB editor (red and blue copper, gold pads,
+                 pale-yellow silkscreen). Light: KiCad's schematic editor.
+      green      A classic green solder-mask board with white silkscreen.
+      copper     Bare copper traces and gold pads on a black board.
+      blueprint  White drafting lines on blueprint blue.
+
+    The kicad theme has a different view for GitHub's light and dark pages.
+    The other themes draw each image on its own board or sheet, so their
+    light and dark files are the same.
+
     Labels use Hershey Simplex, the plotter font that KiCad's own text comes
     from. Body text uses Atkinson Hyperlegible Next, which stays readable when
-    GitHub scales an image down. Only the banner moves: one signal run of
-    about 4 s that plays one time and then stops.
+    GitHub scales an image down.
+
+    Motion: the banner and the activity panel play one time. The project
+    drawings loop. Visitors who ask for reduced motion see still images.
 
 Usage:
     python3 -m pip install -r tools/requirements.txt
-    python3 tools/profile_assets.py
+    python3 tools/profile_assets.py                  # static images
+    python3 tools/profile_assets.py --theme green    # static images in another theme
+    python3 tools/profile_assets.py activity         # contribution heat map (network)
 
-The script writes a light and a dark version of each image to
-public/assets/profile/. All text becomes vector paths, so the images need no
-web fonts (GitHub blocks fonts inside SVG images). To change a text, edit the
-data below and run the script again. Fonts and icons download one time into
-tools/.cache/.
+Static images go to public/assets/profile/. The heat map goes to tools/dist/;
+the GitHub Action in .github/workflows/activity.yml makes it every six hours and
+publishes it to the output branch. All text becomes vector paths, so the
+images need no web fonts (GitHub blocks fonts inside SVG images). To change a
+text, edit the data below and run the script again. Fonts and icons download
+one time into tools/.cache/.
 """
 from __future__ import annotations
 
+import argparse
+import collections
+import colorsys
+import datetime as dt
 import html
 import math
+import os
 import pathlib
 import re
 import urllib.request
@@ -35,7 +54,12 @@ from fontTools.ttLib import TTFont
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE.parent / "public" / "assets" / "profile"
+DIST = HERE / "dist"
 CACHE = HERE / ".cache"
+
+DEFAULT_THEME = "kicad"
+GITHUB_USER = "ShubhamSoni2699"
+CONTRIB_URL = "https://github.com/users/{}/contributions"
 
 BODY_FONT_URL = ("https://github.com/google/fonts/raw/main/ofl/atkinsonhyperlegiblenext/"
                  "AtkinsonHyperlegibleNext%5Bwght%5D.ttf")
@@ -54,19 +78,66 @@ LINKEDIN = ("M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0
             "13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 "
             "1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z")
 
+# ----------------------------------------------------------------------------
+# Themes. heat: unlit LED, then GitHub's four contribution levels (checked as
+# one-hue ramps with monotone lightness against the surface they sit on).
+# pieces: the photo wall's four piece colours (blue, red, green, yellow); neg: the
+# white that its other boxes show, dimmed for the board (layout views only).
+# ----------------------------------------------------------------------------
+# The touch colours of the five bowls in the water-bowl animation: red, green, blue, orange and magenta,
+# from the station's default colours. Each theme lightens or deepens them for its background.
+DARK_BOWLS = ("#ff5c5c", "#4cc76b", "#6b96ff", "#ffa53f", "#ff5ee4")
+KICAD_DARK = dict(
+    layout=True, page="#0d1117", panel=None, panel_edge=None, panel_rx=0, board="#001023", grid="#163454",
+    ink="#e6edf3", muted="#9198a1", label="#f2eda1", outline="#f2eda1", edge="#d0d2cd",
+    top="#c83434", bottom="#4d7fc4", pad="#e3b72e", icon="#e3b72e", body="none",
+    hole="#0d1117", pulse="#fff4bd", lit="#ffd75e", off="#10243a", seg_on="#ffd75e", seg_off="#16283d",
+    red="#e05252", blue="#4d8fe0", trio=("#e05252", "#4d8fe0", "#4fbf6a"),
+    pieces=("#4d8fe0", "#e05252", "#4fbf6a", "#ffd75e"), neg="#b9c2cc",
+    heat=("#132840", "#5c4a17", "#9a7419", "#d4a52a", "#ffd75e"),
+    bowls=DARK_BOWLS)
+KICAD_LIGHT = dict(
+    layout=False, page="#ffffff", panel=None, panel_edge=None, panel_rx=0, board="#ffffff", grid="#d9d9cf",
+    ink="#1f2328", muted="#59636e", label="#006464", outline="#840000", edge="#840000",
+    top="#008400", bottom="#008400", pad="#840000", icon="#840000", body="#ffffc2",
+    hole="#ffffff", pulse="#e07b00", lit_ink="#840000", lit="#ffc42e", off="#ffffc2", seg_on="#d03b3b", seg_off="#efe5b4",
+    red="#d03b3b", blue="#2f6fc6", trio=("#d03b3b", "#2f6fc6", "#2e9e4f"),
+    pieces=("#2f6fc6", "#d03b3b", "#2e9e4f", "#ffc42e"), neg=None,
+    heat=("#f3f1e4", "#e3a83f", "#d88a24", "#c2660f", "#8f3f05"),
+    bowls=("#e02f2f", "#1f9a43", "#2f62e8", "#ef8700", "#d334c0"))
+GREEN = dict(
+    layout=True, page="none", panel="#11502f", panel_edge="#0b3a21", panel_rx=18, board="#11502f", grid="#1e6a41",
+    ink="#f3f3ee", muted="#b5d3c0", label="#f3f3ee", outline="#f3f3ee", edge="#0b3a21",
+    top="#5aa877", bottom="#3f8f5c", pad="#e8b54a", icon="#e8b54a", body="none",
+    hole="#0a0f0c", pulse="#fff3b0", lit="#ffe27a", off="#0d4026", seg_on="#fff3b0", seg_off="#123f28",
+    red="#ff6b5e", blue="#6fb6ff", trio=("#ff6b5e", "#6fb6ff", "#ffd75e"),
+    pieces=("#3f86e8", "#e8473c", "#24a352", "#f5c218"), neg="#d9eadf",
+    heat=("#0d4026", "#4a9466", "#7fb593", "#b9dcc6", "#f4fff7"),
+    bowls=("#ff6b6b", "#7ce58f", "#7aa4ff", "#ffad4d", "#ff6fe6"))
+COPPER = dict(
+    layout=True, page="none", panel="#151515", panel_edge="#3a3631", panel_rx=18, board="#151515", grid="#2a2724",
+    ink="#f1efe8", muted="#aaa59b", label="#f1efe8", outline="#f1efe8", edge="#3a3631",
+    top="#c8834a", bottom="#9c6236", pad="#e0b350", icon="#e0b350", body="none",
+    hole="#050505", pulse="#ffd9a8", lit="#ffc070", off="#24211e", seg_on="#ffc070", seg_off="#2b2723",
+    red="#ff6b5e", blue="#6fb6ff", trio=("#ff6b5e", "#6fb6ff", "#ffd75e"),
+    pieces=("#4a8be6", "#e5533f", "#3daa5c", "#f0b52b"), neg="#e6dfd2",
+    heat=("#24211e", "#6e4526", "#a0642f", "#d38b4b", "#ffc58a"),
+    bowls=DARK_BOWLS)
+BLUEPRINT = dict(
+    layout=False, page="none", panel="#14467a", panel_edge="#0d3360", panel_rx=3, board="#14467a", grid="#2a5c91",
+    ink="#f4f8fc", muted="#b4cbe3", label="#ffffff", outline="#e9f1fa", edge="#e9f1fa",
+    top="#e9f1fa", bottom="#e9f1fa", pad="#e9f1fa", icon="#e9f1fa", body="#1b5591",
+    hole="#14467a", pulse="#ffd75e", lit_ink="#14467a", lit="#ffe9a0", off="#1b5591", seg_on="#ffffff", seg_off="#245f9c",
+    red="#ff8f86", blue="#9fd0ff", trio=("#ff8f86", "#9fd0ff", "#ffe08a"),
+    pieces=("#9fd0ff", "#ff8f86", "#8fe0a6", "#ffe08a"), neg=None,
+    heat=("#1a4f86", "#4f86bf", "#7ea8d6", "#b5cfeb", "#eaf4ff"),
+    bowls=("#ff7a7a", "#6fe08f", "#8fb4ff", "#ffb45e", "#ff8ae9"))
+
 THEMES = {
-    # Layout view: the colours of KiCad's PCB editor, on GitHub's dark page.
-    "dark": dict(layout=True, page="#0d1117", board="#001023", grid="#163454",
-                 ink="#e6edf3", muted="#9198a1", label="#f2eda1", outline="#f2eda1", edge="#d0d2cd",
-                 top="#c83434", bottom="#4d7fc4", pad="#e3b72e", icon="#e3b72e", body="none",
-                 hole="#0d1117", pulse="#fff4bd", lit="#ffd75e", off="#10243a",
-                 red="#d64545", blue="#4d8fe0"),
-    # Schematic view: the colours of KiCad's schematic editor, on GitHub's light page.
-    "light": dict(layout=False, page="#ffffff", board="#ffffff", grid="#d9d9cf",
-                  ink="#1f2328", muted="#59636e", label="#006464", outline="#840000", edge="#840000",
-                  top="#008400", bottom="#008400", pad="#840000", icon="#840000", body="#ffffc2",
-                  hole="#ffffff", pulse="#e07b00", lit="#ffc42e", off="#ffffc2",
-                  red="#c83434", blue="#2f6fc6"),
+    "kicad": {"dark": KICAD_DARK, "light": KICAD_LIGHT},
+    "green": {"dark": GREEN, "light": GREEN},
+    "copper": {"dark": COPPER, "light": COPPER},
+    "blueprint": {"dark": BLUEPRINT, "light": BLUEPRINT},
 }
 
 # ----------------------------------------------------------------------------
@@ -76,29 +147,24 @@ NAME = "Shubham Soni"
 ROLE = "R&D engineer at Neuroequilibrium, Jaipur"
 FIELDS = "Embedded firmware, PCB design and computer vision"
 
-BREAK = (None, None)  # starts a new row in a stack group
-
 STACK = [
     ("Firmware",
-     [("c", "C"), ("cplusplus", "C++"), ("espressif", "ESP32"), ("espressif", "ESP-IDF"), BREAK,
+     [("c", "C"), ("cplusplus", "C++"), ("espressif", "ESP32"), ("espressif", "ESP-IDF"),
       (None, "FreeRTOS"), ("arduino", "Arduino"), ("raspberrypi", "Raspberry Pi")],
      "Buses and links: I²C, SPI, I²S, UART, Wi-Fi, ESP-NOW, WebSocket, OTA"),
     ("Hardware and PCB",
-     [(None, "KiCad"), (None, "2-layer boards"), (None, "Gerbers"), BREAK, (None, "IMU, ADC and IR sensors"),
-      (None, "Current sensing"), BREAK, (None, "Motor drivers"), (None, "Li-ion and BMS")],
+     [(None, "KiCad"), (None, "2-layer boards"), (None, "Gerbers"), (None, "IMU, ADC and IR sensors"),
+      (None, "Current sensing"), (None, "Motor drivers"), (None, "Li-ion and BMS")],
      "From schematic to fabrication files"),
     ("Vision and software",
-     [("python", "Python"), ("opencv", "OpenCV"), ("mediapipe", "MediaPipe"), BREAK, ("numpy", "NumPy"),
-      ("ultralytics", "YOLOv8"), ("linux", "Linux"), BREAK, ("docker", "Docker"), ("git", "Git")],
+     [("python", "Python"), ("opencv", "OpenCV"), ("mediapipe", "MediaPipe"), ("numpy", "NumPy"),
+      ("ultralytics", "YOLOv8"), ("linux", "Linux"), ("docker", "Docker"), ("git", "Git")],
      "Tests with unittest, AddressSanitizer and UBSan"),
-    ("CAD and BIM",
-     [("autocad", "AutoCAD"), ("autodeskrevit", "Revit"), BREAK, ("autodesk", "Navisworks"), ("freecad", "FreeCAD")],
-     "2D and 3D BIM models and shop drawings"),
 ]
 
 TIMELINE = [
     ("2019 – 2023", "B.Tech, Mechanical Engineering", "SKIT, Jaipur"),
-    ("Jan – Jul 2025", "MEP engineer", "Pinnacle Infotech Solutions"),
+    ("2024 – now", "Founder", "Bhagya Tech Innovations"),
     ("Aug 2025 – now", "R&D engineer", "Neuroequilibrium"),
 ]
 
@@ -138,7 +204,7 @@ class Face:
 
     def shape(self, text: str):
         buf = hb.Buffer()
-        buf.add_str(text.replace(" ", " "))
+        buf.add_str(text.replace("\u00a0", " "))
         buf.guess_segment_properties()
         hb.shape(self.font, buf, {"kern": True, "liga": True})
         out = [(i.codepoint, p.x_advance, p.x_offset, p.y_offset)
@@ -222,21 +288,30 @@ def wrap(face: Face, text: str, size: float, width: float) -> list[str]:
 
 
 # ----------------------------------------------------------------------------
-# Document and drawing parts that know the two views
+# Document
 # ----------------------------------------------------------------------------
 class Doc:
-    def __init__(self, width: float, height: float, theme: str, label: str):
+    def __init__(self, width: float, height: float, pal: dict, label: str):
         self.w, self.h, self.label = width, height, label
-        self.c = THEMES[theme]
-        self.layout = self.c["layout"]
+        self.c = pal
+        self.layout = pal["layout"]
         self.parts: list[str] = []
         self.css: list[str] = []
         self.defs: dict[str, str] = {}
         self.extra = ""
         self.stroked = False
+        self.frames = 0
 
     def add(self, *parts: str) -> None:
         self.parts.extend(parts)
+
+    def anim(self, stops, secs: float, count: str = "infinite") -> str:
+        """Keyframes from (time in s, CSS) stops; returns the animation for a style attribute."""
+        self.frames += 1
+        name = f"k{self.frames}"
+        body = "".join(f"{100 * min(max(t, 0), secs) / secs:.3f}%{{{css}}}" for t, css in stops)
+        self.css.append(f"@keyframes {name}{{{body}}}")
+        return f"animation:{name} {secs:g}s linear {count} both"
 
     def text(self, face: Face, s: str, x: float, y: float, size: float, fill: str,
              anchor: str = "start", attrs: str = "") -> str:
@@ -279,6 +354,33 @@ class Doc:
                 f'{"".join(self.parts)}</svg>\n')
 
 
+def bg(c: dict) -> str:
+    """The colour behind the drawing: the board or sheet, else GitHub's page."""
+    return c["panel"] or c["page"]
+
+
+def page_only(d: Doc) -> str:
+    return f'<rect width="{d.w:.0f}" height="{d.h:.0f}" fill="{d.c["page"]}"/>' if d.c["page"] != "none" else ""
+
+
+PANEL_PAD = 18
+
+
+def finish(d: Doc, pad: float = PANEL_PAD) -> Doc:
+    """Put the drawing on GitHub's page colour, or on its own board or sheet with a margin."""
+    c = d.c
+    if c["panel"]:
+        d.parts = [f'<g transform="translate({pad} {pad})">{"".join(d.parts)}</g>']
+        d.w, d.h = d.w + 2 * pad, d.h + 2 * pad
+        d.parts.insert(0, f'<rect x=".75" y=".75" width="{d.w - 1.5:.1f}" height="{d.h - 1.5:.1f}" '
+                          f'rx="{c["panel_rx"]}" fill="{c["panel"]}" stroke="{c["panel_edge"]}" stroke-width="1.5"/>')
+    d.parts.insert(0, page_only(d))
+    return d
+
+
+# ----------------------------------------------------------------------------
+# Drawing parts that know the two drawing conventions
+# ----------------------------------------------------------------------------
 def poly(points) -> str:
     return "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in points)
 
@@ -362,19 +464,15 @@ def note(d: Doc, text: str, x: float, y: float, anchor: str = "start", size: flo
     return d.text(BODY, text, x, y, size, d.c["muted"], anchor)
 
 
-def page(d: Doc) -> str:
-    return f'<rect width="{d.w:.0f}" height="{d.h:.0f}" fill="{d.c["page"]}"/>'
-
-
 # ----------------------------------------------------------------------------
 # Banner: a camera, an ESP32-S3 and six chained LEDs, with one signal run
 # ----------------------------------------------------------------------------
-def banner(theme: str) -> Doc:
+def banner(pal: dict) -> Doc:
     W, H = 840, 300
-    d = Doc(W, H, theme, f"{NAME}, {ROLE}. {FIELDS}. The drawing shows a camera connected to an "
-                         "ESP32-S3 module that drives a chain of six LEDs.")
+    d = Doc(W, H, pal, f"{NAME}, {ROLE}. {FIELDS}. The drawing shows a camera connected to an "
+                       "ESP32-S3 module that drives a chain of six LEDs.")
     c, lay = d.c, d.layout
-    d.add(page(d))
+    d.add(page_only(d))
     d.extra += (f'<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">'
                 f'<circle cx="12" cy="12" r="1" fill="{c["grid"]}"/></pattern>')
     if lay:
@@ -384,6 +482,8 @@ def banner(theme: str) -> Doc:
         for hx, hy in [(28, 28), (W - 28, 28), (28, H - 28), (W - 28, H - 28)]:
             d.add(f'<circle cx="{hx}" cy="{hy}" r="9" fill="{c["hole"]}" stroke="{c["pad"]}" stroke-width="3.5"/>')
     else:
+        if c["panel"]:
+            d.add(f'<rect width="{W}" height="{H}" rx="{c["panel_rx"]}" fill="{c["panel"]}"/>')
         d.add(f'<rect x="20" y="20" width="{W - 40}" height="{H - 40}" fill="url(#grid)"/>')
         for inset in (6, 20):
             d.add(f'<rect x="{inset}" y="{inset}" width="{W - 2 * inset}" height="{H - 2 * inset}" '
@@ -491,9 +591,11 @@ def banner(theme: str) -> Doc:
                   f'<path d="M{lx - 11} {y - 5} L{lx - 5} {y - 11}" stroke="{c["outline"]}" stroke-width="1.2"/>',
                   f'<g {anim}>{lamp(d, lx, y, 5.5, c["lit"])}</g>')
         else:
-            d.add(f'<rect x="{lx - 10.2}" y="{y - 10.2}" width="20.4" height="20.4" rx="1.5" fill="{c["lit"]}" {anim}/>',
-                  f'<path d="M{lx - 5} {y - 5} V{y + 5} L{lx + 4} {y} Z M{lx + 4} {y - 5} V{y + 5}" '
-                  f'fill="none" stroke="{c["outline"]}" stroke-width="1.2" stroke-linejoin="round"/>')
+            def diode(ink):
+                return (f'<path d="M{lx - 5} {y - 5} V{y + 5} L{lx + 4} {y} Z M{lx + 4} {y - 5} V{y + 5}" '
+                        f'fill="none" stroke="{ink}" stroke-width="1.2" stroke-linejoin="round"/>')
+            d.add(diode(c["outline"]), f'<g {anim}><rect x="{lx - 10.2}" y="{y - 10.2}" width="20.4" height="20.4" '
+                                       f'rx="1.5" fill="{c["lit"]}"/>{diode(c["lit_ink"])}</g>')
     d.add(ref(d, "D1 – D6", lx - 24, led_y[-1] + 32, "middle"))
 
     # One signal run: the lens flashes, the bus carries the frame, U1 sends data down the chain.
@@ -514,32 +616,23 @@ def banner(theme: str) -> Doc:
 
 
 # ----------------------------------------------------------------------------
-# Stack: four groups, drawn as silkscreen blocks or dashed schematic boxes
+# Stack: three groups side by side, one item per row
 # ----------------------------------------------------------------------------
 def marker(d: Doc, x: float, y: float) -> str:
     """A small pad for an item that has no logo."""
     return f'<rect x="{x - 4}" y="{y - 4}" width="8" height="8" rx="{1.5 if d.layout else 0}" fill="{d.c["pad"]}"/>'
 
 
-def items_flow(d: Doc, items, x: float, y: float, width: float, size: float = 15, row: float = 32,
-               gap: float = 22):
-    c, out, cx, cy = d.c, [], x, y
-    for slug, label in items:
-        if label is None:
-            cx, cy = x, cy + row
-            continue
-        lead = 26 if slug else 18
-        w = lead + MEDIUM.width(label, size)
-        if cx > x and cx + w > x + width:
-            cx, cy = x, cy + row
-        mid = cy + row / 2
+def items_list(d: Doc, items, x: float, y: float, size: float = 15, row: float = 30):
+    c, out = d.c, []
+    for i, (slug, label) in enumerate(items):
+        mid = y + i * row + row / 2
         if slug:
-            out.append(d.icon(slug, cx, mid - 8.5, 17, c["icon"]))
+            out.append(d.icon(slug, x, mid - 8.5, 17, c["icon"]))
         else:
-            out.append(marker(d, cx + 4, mid))
-        out.append(d.text(MEDIUM, label, cx + lead, mid + size * 0.34, size, c["ink"]))
-        cx += w + gap
-    return "".join(out), cy + row
+            out.append(marker(d, x + 8.5, mid))
+        out.append(d.text(MEDIUM, label, x + 28, mid + size * 0.34, size, c["ink"]))
+    return "".join(out), y + len(items) * row
 
 
 def group_box(d: Doc, x: float, y: float, w: float, h: float, title: str) -> str:
@@ -547,70 +640,248 @@ def group_box(d: Doc, x: float, y: float, w: float, h: float, title: str) -> str
     cap = 10
     tw = STROKE.width(title, cap)
     if d.layout:
-        box = (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="3" fill="none" stroke="{c["outline"]}" '
+        box = (f'<rect x="{x}" y="{y}" width="{w:.1f}" height="{h:.1f}" rx="3" fill="none" stroke="{c["outline"]}" '
                f'stroke-opacity=".55" stroke-width="1.3"/>')
     else:
-        box = (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="none" stroke="{c["outline"]}" '
+        box = (f'<rect x="{x}" y="{y}" width="{w:.1f}" height="{h:.1f}" fill="none" stroke="{c["outline"]}" '
                f'stroke-width="1.3" stroke-dasharray="7 4"/>')
-    gap = f'<rect x="{x + 12}" y="{y - 8}" width="{tw + 14:.1f}" height="16" fill="{c["page"]}"/>'
+    gap = f'<rect x="{x + 12}" y="{y - 8}" width="{tw + 14:.1f}" height="16" fill="{bg(c)}"/>'
     return box + gap + d.stroke(title, x + 19, y + cap / 2, cap, c["label"], weight=1.45)
 
 
-def stack(theme: str) -> Doc:
-    W, gx, gy, pad = 840, 24, 34, 20
-    gw = (W - gx) / 2
-    d = Doc(W, 0, theme, "Tech stack. " + " ".join(
-        f"{t}: {', '.join(lbl for _, lbl in items if lbl)}. {cap}." for t, items, cap in STACK))
+COLS, GUTTER, INSET = 3, 24, 20  # the column grid that the stack and the activity panel share
+
+
+def column_x(i: int, width: float = 840) -> float:
+    return i * ((width - GUTTER * (COLS - 1)) / COLS + GUTTER)
+
+
+def stack(pal: dict) -> Doc:
+    W, row = 840, 30
+    gw = (W - GUTTER * (COLS - 1)) / COLS
+    d = Doc(W, 0, pal, "Tech stack. " + " ".join(
+        f"{t}: {', '.join(lbl for _, lbl in items)}. {cap}." for t, items, cap in STACK))
     c = d.c
-    groups = []
-    for title, items, caption in STACK:
-        body, bottom = items_flow(d, items, pad, 24, gw - 2 * pad)
-        lines = wrap(BODY, caption, 13.5, gw - 2 * pad)
-        cap_svg = "".join(d.text(BODY, ln, pad, bottom + 22 + 19 * i, 13.5, c["muted"]) for i, ln in enumerate(lines))
-        groups.append((title, body + cap_svg, bottom + 22 + 19 * (len(lines) - 1) + 18))
-    y, out = 10.0, []
-    for r in range(0, len(groups), 2):
-        pair = groups[r:r + 2]
-        h = max(g[2] for g in pair)
-        for col, (title, body, _) in enumerate(pair):
-            x = col * (gw + gx) + 0.75
-            out.append(group_box(d, x, y, gw - 1.5, h, title))
-            out.append(f'<g transform="translate({x:.1f} {y:.1f})">{body}</g>')
-        y += h + gy
-    d.h = y - gy + 2
-    d.add(page(d), *out)
-    return d
+    lists = [items_list(d, items, INSET, 24, row=row) for _, items, _ in STACK]
+    cap_y = max(bottom for _, bottom in lists) + 22
+    captions = [wrap(BODY, cap, 13.5, gw - 2 * INSET) for _, _, cap in STACK]
+    h = cap_y + 19 * (max(len(lines) for lines in captions) - 1) + 20
+    y = 10
+    for i, ((title, _, _), (body, _), lines) in enumerate(zip(STACK, lists, captions)):
+        x = column_x(i, W) + 0.75
+        cap_svg = "".join(d.text(BODY, ln, INSET, cap_y + 19 * k, 13.5, c["muted"]) for k, ln in enumerate(lines))
+        d.add(group_box(d, x, y, gw - 1.5, h, title), f'<g transform="translate({x:.1f} {y})">{body}{cap_svg}</g>')
+    d.h = y + h + 2
+    return finish(d)
 
 
 # ----------------------------------------------------------------------------
 # Timeline: one trace with a via at each change (or a wire with junctions)
 # ----------------------------------------------------------------------------
-def timeline(theme: str) -> Doc:
-    W, H, y0 = 840, 150, 60
-    xs = [140, 420, 700]
-    d = Doc(W, H, theme, "Timeline. " + " ".join(f"{a}: {b}, {p}." for a, b, p in TIMELINE))
+def timeline(pal: dict) -> Doc:
+    W, H, y0, margin = 840, 150, 60, 24
+    n = len(TIMELINE)
+    xs = [W * (2 * i + 1) / (2 * n) for i in range(n)]
+    # A wide label at either end moves its node inward, so that the label stays inside the margin.
+    half = [max(SEMI.width(what, 17), BODY.width(where, 14.5), STROKE.width(when, 10)) / 2
+            for when, what, where in TIMELINE]
+    xs[0] = max(xs[0], margin + half[0])
+    xs[-1] = min(xs[-1], W - margin - half[-1])
+    xs = [xs[0] + (xs[-1] - xs[0]) * i / (n - 1) for i in range(n)] if n > 2 else xs
+    d = Doc(W, H, pal, "Timeline. " + " ".join(f"{a}: {b}, {p}." for a, b, p in TIMELINE))
     c = d.c
-    d.add(page(d))
-    stops = [24] + xs + [W - 24]
-    layers = ["bottom", "top", "bottom", "top"]
+    stops = [margin] + xs + [W - margin]
     for i, (a, b) in enumerate(zip(stops, stops[1:])):
         future = i == len(stops) - 2
-        d.add(link(d, [(a, y0), (b, y0)], layers[i] if d.layout else "top", dash="2 8" if future else ""))
+        layer = ("bottom", "top")[i % 2] if d.layout else "top"
+        d.add(link(d, [(a, y0), (b, y0)], layer, dash="2 8" if future else ""))
     if d.layout:
-        d.add(f'<circle cx="24" cy="{y0}" r="5" fill="{c["pad"]}"/>')
+        d.add(f'<circle cx="{margin}" cy="{y0}" r="5" fill="{c["pad"]}"/>')
     for i, (when, what, where) in enumerate(TIMELINE):
         x = xs[i]
-        if i == len(xs) - 1 and d.layout:
+        if when.endswith("now") and d.layout:
             d.add(f'<circle cx="{x}" cy="{y0}" r="16" fill="none" stroke="{c["pad"]}" stroke-opacity=".35" stroke-width="1.5"/>')
         d.add(node(d, x, y0, 9 if d.layout else 7))
         d.add(d.stroke(when, x, y0 - 24, 10, c["label"], "middle", weight=1.45))
         d.add(d.text(SEMI, what, x, y0 + 46, 17, c["ink"], "middle"))
         d.add(d.text(BODY, where, x, y0 + 70, 14.5, c["muted"], "middle"))
-    return d
+    return finish(d)
 
 
 # ----------------------------------------------------------------------------
-# Project drawings (no titles: the README holds the text)
+# Activity: three seven-segment displays and a 53 x 7 LED matrix
+# ----------------------------------------------------------------------------
+SEGMENTS = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg",
+            "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
+
+
+def segment_shapes(x: float, y: float, w: float = 19, h: float = 34, t: float = 5, gap: float = 1.2):
+    """The seven segments of one digit, as polygons that lean right like a real display."""
+    def pt(px, py):
+        return x + px + (h - py) * 0.12, y + py
+
+    def across(x1, x2, yc):
+        x1, x2 = x1 + gap, x2 - gap
+        return [pt(x1, yc), pt(x1 + t / 2, yc - t / 2), pt(x2 - t / 2, yc - t / 2), pt(x2, yc),
+                pt(x2 - t / 2, yc + t / 2), pt(x1 + t / 2, yc + t / 2)]
+
+    def down(xc, y1, y2):
+        y1, y2 = y1 + gap, y2 - gap
+        return [pt(xc, y1), pt(xc + t / 2, y1 + t / 2), pt(xc + t / 2, y2 - t / 2), pt(xc, y2),
+                pt(xc - t / 2, y2 - t / 2), pt(xc - t / 2, y1 + t / 2)]
+
+    m = h / 2
+    return {"a": across(0, w, 0), "b": down(w, 0, m), "c": down(w, m, h), "d": across(0, w, h),
+            "e": down(0, m, h), "f": down(0, 0, m), "g": across(0, w, m)}
+
+
+def seven_segment(d: Doc, value: str, x: float, y: float) -> str:
+    """A display that shows 8 on every digit at power-on, then the value."""
+    c, pitch, out = d.c, 27, []
+    hw, hh = len(value) * pitch - 8 + 26, 52
+    if d.layout:
+        out.append(f'<rect x="{x}" y="{y}" width="{hw}" height="{hh}" rx="3" fill="{c["hole"]}" '
+                   f'stroke="{c["outline"]}" stroke-opacity=".55" stroke-width="1.2"/>')
+    else:
+        out.append(f'<rect x="{x}" y="{y}" width="{hw}" height="{hh}" rx="1" fill="{c["body"]}" '
+                   f'stroke="{c["outline"]}" stroke-width="1.4"/>')
+    for k, ch in enumerate(value):
+        for name, pts in segment_shapes(x + 11 + k * pitch, y + 9).items():
+            shape = poly(pts) + "Z"
+            if name in SEGMENTS[ch]:
+                glow = (f' stroke="{c["seg_on"]}" stroke-opacity=".3" stroke-width="2.5" stroke-linejoin="round"'
+                        if d.layout else "")
+                out.append(f'<path d="{shape}" fill="{c["seg_on"]}"{glow}/>')
+            else:
+                out.append(f'<path class="t" d="{shape}" fill="{c["seg_off"]}"/>')
+    return "".join(out)
+
+
+def counter(d: Doc, x: float, y: float, steps, secs: float) -> str:
+    """A one-digit display that shows each (time, digit) step in turn. The first digit is the still frame."""
+    c = d.c
+    if d.layout:
+        out = [f'<rect x="{x}" y="{y}" width="45" height="52" rx="3" fill="{c["hole"]}" stroke="{c["outline"]}" '
+               f'stroke-opacity=".55" stroke-width="1.2"/>']
+    else:
+        out = [f'<rect x="{x}" y="{y}" width="45" height="52" rx="1" fill="{c["body"]}" stroke="{c["outline"]}" '
+               f'stroke-width="1.4"/>']
+    for name, pts in segment_shapes(x + 11, y + 9).items():
+        colour = [c["seg_on"] if name in SEGMENTS[digit] else c["seg_off"] for _, digit in steps]
+        stops = [(0, f"fill:{colour[0]};stroke:{colour[0]}")]
+        for (t, _), before, after in zip(steps[1:], colour, colour[1:]):
+            if before != after:
+                stops += [(t, f"fill:{before};stroke:{before}"), (t + 0.03, f"fill:{after};stroke:{after}")]
+        stops.append((secs, f"fill:{colour[-1]};stroke:{colour[-1]}"))
+        glow = 'stroke-opacity=".3" stroke-width="2.5" stroke-linejoin="round"' if d.layout else 'stroke-width="0"'
+        out.append(f'<path d="{poly(pts)}Z" fill="{colour[0]}" stroke="{colour[0]}" {glow} '
+                   f'style="{d.anim(stops, secs)}"/>')
+    return "".join(out)
+
+
+def contributions(user: str, saved: pathlib.Path | None = None) -> list[tuple[str, int, int]]:
+    """(date, level 0-4, count) for each day of the last year, from the public contributions page."""
+    if saved:
+        page = saved.read_text(encoding="utf-8")
+    else:
+        req = urllib.request.Request(CONTRIB_URL.format(user), headers={"User-Agent": "profile-assets"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            page = resp.read().decode("utf-8")
+    days = {}
+    for m in re.finditer(r'<td\b[^>]*\bContributionCalendar-day\b[^>]*>', page):
+        tag = m.group(0)
+        date, level, ident = (re.search(p, tag) for p in
+                              (r'data-date="([\d-]+)"', r'data-level="(\d)"', r'\bid="([^"]+)"'))
+        if date and level and ident:
+            days[ident.group(1)] = [date.group(1), int(level.group(1)), 0]
+    for m in re.finditer(r'<tool-tip\b[^>]*\bfor="([^"]+)"[^>]*>([^<]*)</tool-tip>', page):
+        count = re.match(r"\s*([\d,]+) contributions?\b", m.group(2))
+        if m.group(1) in days and count:
+            days[m.group(1)][2] = int(count.group(1).replace(",", ""))
+    cal = sorted(tuple(v) for v in days.values())
+    if len(cal) < 300:
+        raise SystemExit(f"Found {len(cal)} days on the contributions page: GitHub may have changed it.")
+    if not any(n for *_, n in cal) and any(level for _, level, _ in cal):
+        raise SystemExit("Found the days but not their counts: GitHub may have changed the page.")
+    return cal
+
+
+def activity(pal: dict, cal: list, user: str) -> Doc:
+    W = 840
+    total = sum(n for *_, n in cal)
+    active = sum(1 for *_, n in cal if n)
+    longest = run = 0
+    for *_, n in cal:
+        run = run + 1 if n else 0
+        longest = max(longest, run)
+    last = dt.date.fromisoformat(cal[-1][0])
+    updated = f"{last.day} {last:%b %Y}"
+    d = Doc(W, 0, pal, f"GitHub contributions by {user} in the last year: {total:,} contributions on {active} "
+                       f"days. The longest streak is {longest} days. Updated {updated}.")
+    c = d.c
+
+    # Three displays on the stack's column grid.
+    top = 36
+    for i, (value, text) in enumerate(((total, "contributions"), (active, "days with contributions"),
+                                       (longest, "days in the longest streak"))):
+        x = column_x(i, W) + INSET
+        d.add(seven_segment(d, str(value), x, top), d.text(BODY, text, x, top + 74, 13.5, c["muted"]))
+    d.css.append(f"@keyframes test{{0%,80%{{fill:{c['seg_on']}}}81%,100%{{fill:{c['seg_off']}}}}}"
+                 ".t{animation:test .8s linear both}")
+
+    # The LED matrix: one column per week, Sunday at the top.
+    start = dt.date.fromisoformat(cal[0][0])
+    start -= dt.timedelta(days=(start.weekday() + 1) % 7)
+    cells = []
+    for date, level, _ in cal:
+        day = dt.date.fromisoformat(date)
+        cells.append(((day - start).days // 7, (day.weekday() + 1) % 7, level))
+    ncol = max(k for k, _, _ in cells) + 1
+    x0, x1, y0 = 56, W - INSET, top + 128
+    pitch = (x1 - x0) / ncol
+    size = pitch - 3.5
+    labels = [(k, day) for k in range(ncol)
+              for day in [start + dt.timedelta(days=7 * k + j) for j in range(7)] if day.day == 1]
+    if not labels or labels[0][0] >= 3:
+        labels.insert(0, (0, start + dt.timedelta(days=6)))
+    for k, day in labels:
+        d.add(d.stroke(f"{day:%b}", x0 + k * pitch, y0 - 10, 8, c["label"], weight=1.25))
+    for r, name in ((1, "Mon"), (3, "Wed"), (5, "Fri")):
+        d.add(d.stroke(name, INSET, y0 + r * pitch + size / 2 + 4, 8, c["muted"], weight=1.2))
+    rx = 2.5 if d.layout else 1
+    rim = "" if d.layout or c["panel"] else f' stroke="{c["grid"]}" stroke-width=".8"'
+    unlit, lit = [], collections.defaultdict(list)
+    for k, r, level in cells:
+        x, y = x0 + k * pitch, y0 + r * pitch
+        unlit.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{size:.1f}" height="{size:.1f}" rx="{rx}" '
+                     f'fill="{c["heat"][0]}"{rim}/>')
+        if level:
+            color = c["heat"][level]
+            halo = (f'<rect x="{x - 2.5:.1f}" y="{y - 2.5:.1f}" width="{size + 5:.1f}" height="{size + 5:.1f}" '
+                    f'rx="{rx + 2}" fill="{color}" fill-opacity=".28"/>' if level == 4 and d.layout else "")
+            lit[k].append(halo + f'<rect x="{x:.1f}" y="{y:.1f}" width="{size:.1f}" height="{size:.1f}" '
+                                 f'rx="{rx}" fill="{color}"/>')
+    d.add("".join(unlit))
+    for k in sorted(lit):
+        d.add(f'<g style="animation:on .3s ease-out {0.5 + 1.6 * k / ncol:.2f}s both">{"".join(lit[k])}</g>')
+    d.css.append("@keyframes on{from{opacity:0}to{opacity:1}}")
+
+    # Legend and date.
+    ly = y0 + 7 * pitch + 20
+    d.add(note(d, f"Updated {updated}", INSET, ly + 4))
+    d.add(note(d, "More", x1, ly + 4, "end"))
+    xs = x1 - BODY.width("More", 12.5) - 8 - 5 * pitch + 3.5
+    for i in range(5):
+        d.add(f'<rect x="{xs + i * pitch:.1f}" y="{ly - size / 2 - 1:.1f}" width="{size:.1f}" height="{size:.1f}" '
+              f'rx="{rx}" fill="{c["heat"][i]}"{rim if i == 0 else ""}/>')
+    d.add(note(d, "Less", xs - 8, ly + 4, "end"))
+    d.h = ly + 26
+    d.add(group_box(d, 0.75, 10, W - 1.5, d.h - 12, "Contributions in the last year"))
+    return finish(d)
+
+
+# ----------------------------------------------------------------------------
+# Project animations (no titles: the README holds the text)
 # ----------------------------------------------------------------------------
 def person(d: Doc, x: float, foot: float, h: float = 50) -> str:
     c = d.c
@@ -621,14 +892,6 @@ def person(d: Doc, x: float, foot: float, h: float = 50) -> str:
             f'stroke-width="1.6" stroke-linejoin="round"/>')
 
 
-def wifi(d: Doc, x: float, y: float, s: float = 1) -> str:
-    c = d.c
-    arcs = "".join(f'<path d="M{x - r * s:.1f} {y:.1f} A{r * s:.1f} {r * s:.1f} 0 0 1 {x + r * s:.1f} {y:.1f}" '
-                   f'transform="rotate(0)" fill="none" stroke="{c["label"]}" stroke-width="1.6" '
-                   f'stroke-linecap="round"/>' for r in (6, 11, 16))
-    return arcs + f'<circle cx="{x}" cy="{y + 1}" r="2" fill="{c["label"]}"/>'
-
-
 def camera(d: Doc, x: float, y: float, w: float = 40, h: float = 26) -> str:
     c = d.c
     return (part(d, x, y, w, h, 4)
@@ -636,227 +899,604 @@ def camera(d: Doc, x: float, y: float, w: float = 40, h: float = 26) -> str:
               f'stroke="{c["pad"]}" stroke-width="{2.2 if d.layout else 1.4}"/>')
 
 
-def photo_wall(theme: str) -> Doc:
-    W, H = 840, 232
-    d = Doc(W, H, theme, "How the LED photo wall works: a webcam watches a floor zone with three people, "
-                         "a Raspberry Pi 4 counts them with YOLOv8n and sends the count over Wi-Fi to an "
-                         "ESP32, and the ESP32 drops one lit block per person into a wall of 24 boxes.")
+def tile(d: Doc, x: float, y: float, w: float, h: float, rx: float = 4) -> str:
+    """A box of the photo wall that shows the background colour: lit white (layout view) or an outline
+    (schematic view)."""
     c = d.c
-    d.add(page(d))
-    floor = 196
-    # Scene: webcam over a floor zone with three people.
-    d.add(camera(d, 30, 40))
-    d.add(ref(d, "Webcam", 30, 30))
-    d.add(f'<path d="M44 66 L70 {floor - 58} M56 66 L196 {floor - 58}" stroke="{c["muted"]}" '
-          f'stroke-opacity=".7" stroke-width="1.2" stroke-dasharray="3 4"/>')
-    for px in (98, 136, 174):
-        d.add(person(d, px, floor))
-    d.add(f'<path d="M66 {floor + 4} H204 M66 {floor - 2} V{floor + 10} M204 {floor - 2} V{floor + 10}" '
-          f'stroke="{c["muted"]}" stroke-width="1.4"/>')
-    d.add(note(d, "Floor zone", 135, floor + 26, "middle"))
-    # Raspberry Pi, Wi-Fi, ESP32.
-    rx, ry, rw, rh = 262, 64, 132, 64
-    d.add(link(d, bend(d, 70, 53, rx if d.layout else rx - 0, ry + 18, 150), "top"))
-    d.add(part(d, rx, ry, rw, rh, 3), ref(d, "Raspberry Pi 4", rx, ry - 10))
-    d.add(d.text(SEMI, "YOLOv8n", rx + rw / 2, ry + 30, 16, c["ink"], "middle"),
-          note(d, "counts people", rx + rw / 2, ry + 50, "middle", 12.5))
-    ex, ey, ew, eh = 486, 64, 104, 64
-    d.add(f'<path d="M{rx + rw} {ry + rh / 2} H{ex}" stroke="{c["label"]}" stroke-width="1.6" stroke-dasharray="2 6" '
-          f'stroke-linecap="round"/>')
-    d.add(wifi(d, (rx + rw + ex) / 2, ry + rh / 2 - 10, 0.9), note(d, "Wi-Fi", (rx + rw + ex) / 2, ry + rh / 2 + 24, "middle", 12.5))
-    d.add(part(d, ex, ey, ew, eh, 3), ref(d, "ESP32", ex, ey - 10))
-    d.add(d.text(SEMI, "LED data", ex + ew / 2, ey + 30, 16, c["ink"], "middle"),
-          note(d, "3,000+ LEDs", ex + ew / 2, ey + 50, "middle", 12.5))
-    # The wall: 6 x 4 boxes, one block per person.
-    box, gap, wx, wy = 26, 6, 626, 34
-    d.add(link(d, [(ex + ew, ey + eh / 2), (wx - 5, ey + eh / 2)], "top"))
-    lit = {(3, 1): 1, (3, 4): 1, (1, 2): 1, (0, 2): 0.35}
-    for r in range(4):
-        for col in range(6):
-            bx, by = wx + col * (box + gap), wy + r * (box + gap)
-            a = lit.get((r, col))
-            if a:
-                glow = (f'<rect x="{bx - 4}" y="{by - 4}" width="{box + 8}" height="{box + 8}" rx="6" fill="{c["lit"]}" '
-                        f'fill-opacity="{0.18 * a:.2f}"/>' if d.layout else "")
-                d.add(glow + f'<rect x="{bx}" y="{by}" width="{box}" height="{box}" rx="3" fill="{c["lit"]}" '
-                             f'fill-opacity="{a}" stroke="{c["outline"]}" stroke-opacity="{.6 if d.layout else 1}" stroke-width="1.2"/>')
-            else:
-                d.add(f'<rect x="{bx}" y="{by}" width="{box}" height="{box}" rx="3" fill="{c["off"] if d.layout else "none"}" '
-                      f'stroke="{c["outline"]}" stroke-opacity="{.45 if d.layout else .8}" stroke-width="1.2"/>')
-    d.add(note(d, "24 boxes, one block per person", wx + (6 * box + 5 * gap) / 2, wy + 4 * (box + gap) + 18, "middle"))
-    return d
+    fill = c["neg"] if d.layout else "none"
+    return (f'<rect x="{x:.1f}" y="{y:.1f}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" stroke="{c["outline"]}" '
+            f'stroke-opacity="{.45 if d.layout else .8}" stroke-width="1.2"/>')
 
 
-def color_connect(theme: str) -> Doc:
-    W, H = 320, 210
-    d = Doc(W, H, theme, "Three Color Connect cubes. Two cubes touch on pogo pins and the cube that moved "
-                         "farthest passes its red colour to the next cube. The third cube, still blue, "
-                         "talks to them over ESP-NOW.")
+# The real photo wall: 24 boxes as (column, row), with row 0 at the bottom, in rows of 7, 6, 5, 5 and 1.
+WALL_ROWS = ((0, 1, 2, 3, 4, 5, 6), (0, 1, 2, 3, 4, 5), (0, 1, 2, 4, 5), (0, 1, 2, 4, 5), (0,))
+WALL_CELLS = [(col, row) for row, cols in enumerate(WALL_ROWS) for col in cols]
+# One of the 60 ways to fill that wall with six four-box pieces, in a drop order that the controller can
+# choose: of the pieces that can land, the lowest goes first. Pieces that touch have different colours.
+# The colour is an index into pieces: blue, red, green and yellow, the four piece colours of the wall.
+PIECES = [
+    (((2, 0), (3, 0), (4, 0), (3, 1)), 3),
+    (((0, 0), (1, 0), (1, 1), (2, 1)), 0),
+    (((5, 0), (6, 0), (5, 1), (5, 2)), 1),
+    (((0, 1), (0, 2), (0, 3), (0, 4)), 2),
+    (((4, 1), (4, 2), (4, 3), (5, 3)), 0),
+    (((1, 2), (2, 2), (1, 3), (2, 3)), 3),
+]
+
+
+def photo_wall(pal: dict) -> Doc:
+    """People step into the floor zone one by one. For each person, a piece of four boxes falls into the wall
+    one row at a time, as the controller draws it: a falling piece shows only in the boxes that it passes."""
+    W, H, T = 840, 252, 11.0
+    d = Doc(W, H, pal, "Animation of the LED photo wall: a camera counts the people who step into the floor "
+                       "zone, and a display shows the count. The wall has 24 boxes in rows of 7, 6, 5, 5 and 1 "
+                       "from the bottom. For each person, a piece of four boxes falls into the wall row by row "
+                       "and flashes when it lands. Six pieces fill the wall.")
     c = d.c
-    d.add(page(d))
-    s, y = 62, 92
-    cubes = [(34, c["red"]), (34 + s + 4, c["red"]), (34 + 2 * s + 76, c["blue"])]
-    for x, col in cubes:
-        d.add(part(d, x, y, s, s, 8), lamp(d, x + s / 2, y + s / 2, 11, col))
-    # Motion marks on the first cube, contacts between the first two.
-    for k, yy in enumerate((y + 16, y + 31, y + 46)):
-        d.add(f'<path d="M{14 + 4 * (k % 2)} {yy} H{26}" stroke="{c["muted"]}" stroke-width="1.6" stroke-linecap="round"/>')
-    cx = 34 + s + 2
-    for yy in (y + 22, y + 40):
-        d.add(f'<rect x="{cx - 3}" y="{yy - 3}" width="6" height="6" rx="1" fill="{c["pad"]}"/>')
-    d.add(note(d, "pogo pins", cx, y + s + 22, "middle", 12))
-    # The colour passes from cube 1 to cube 2.
-    a, b = 34 + s / 2, 34 + s + 4 + s / 2
-    d.add(f'<path d="M{a} {y - 8} Q{(a + b) / 2} {y - 34} {b} {y - 8}" fill="none" stroke="{c["label"]}" '
-          f'stroke-width="1.6" stroke-linecap="round"/>'
-          f'<path d="M{b - 7} {y - 13} L{b} {y - 8} L{b - 1} {y - 16}" fill="none" stroke="{c["label"]}" '
-          f'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>')
-    d.add(note(d, "colour in about 2 s", (a + b) / 2, y - 40, "middle", 12))
-    # ESP-NOW between cube 2 and cube 3.
-    x2, x3 = 34 + 2 * s + 4, 34 + 2 * s + 76
-    d.add(f'<path d="M{x2 + 6} {y + s / 2} H{x3 - 6}" stroke="{c["label"]}" stroke-width="1.6" '
-          f'stroke-dasharray="2 6" stroke-linecap="round"/>')
-    d.add(ref(d, "ESP-NOW", (x2 + x3) / 2, y + s / 2 - 12, "middle", 8))
-    d.add(note(d, "no master cube", x3 + s / 2, y + s + 22, "middle", 12))
-    return d
-
-
-def colour_detector(theme: str) -> Doc:
-    W, H = 320, 210
-    d = Doc(W, H, theme, "A camera looks at a plaid shirt, a Raspberry Pi 4 finds its main colour in about "
-                         "70 ms and a WS2811 LED strip shows that colour.")
-    c = d.c
-    d.add(page(d))
-    d.add(camera(d, 26, 30, 40, 26), ref(d, "Camera", 26, 20))
-    # A shirt with a plaid pattern.
-    sx, sy = 30, 92
-    shirt = (f"M{sx + 22} {sy} L{sx} {sy + 14} L{sx + 9} {sy + 34} L{sx + 19} {sy + 29} V{sy + 92} H{sx + 75} "
-             f"V{sy + 29} L{sx + 85} {sy + 34} L{sx + 94} {sy + 14} L{sx + 72} {sy} "
-             f"Q{sx + 47} {sy + 14} {sx + 22} {sy}Z")
-    d.extra += (f'<pattern id="plaid" width="16" height="16" patternUnits="userSpaceOnUse">'
-                f'<rect width="16" height="16" fill="{c["red"]}" fill-opacity="{.75 if d.layout else .85}"/>'
-                f'<rect y="5" width="16" height="3" fill="{c["blue"]}"/><rect x="5" width="3" height="16" fill="{c["blue"]}"/>'
-                f'<rect y="12" width="16" height="1.5" fill="{c["page"]}" fill-opacity=".6"/></pattern>')
-    d.add(f'<path d="{shirt}" fill="url(#plaid)" stroke="{c["muted"]}" stroke-width="1.6" stroke-linejoin="round"/>')
-    d.add(f'<path d="M46 56 L{sx + 10} {sy - 6} M46 56 L{sx + 84} {sy - 6}" stroke="{c["muted"]}" '
-          f'stroke-opacity=".7" stroke-width="1.2" stroke-dasharray="3 4"/>')
-    # Raspberry Pi and the LED strip.
-    rx, ry, rw, rh = 174, 30, 120, 58
-    d.add(link(d, bend(d, 66, 43, rx, ry + 22, 110), "top"))
-    d.add(part(d, rx, ry, rw, rh, 3), ref(d, "Raspberry Pi 4", rx, ry - 10))
-    d.add(d.text(SEMI, "about 70 ms", rx + rw / 2, ry + 26, 15, c["ink"], "middle"),
-          note(d, "MediaPipe, OpenCV", rx + rw / 2, ry + 45, "middle", 12))
-    lx0, ly = 178, 150
-    d.add(link(d, [(rx + rw / 2, ry + rh), (rx + rw / 2, ly - 22), (lx0 + 4, ly - 22), (lx0 + 4, ly - 10)], "top"))
-    for i in range(8):
-        x = lx0 + 4 + i * 15
-        d.add(part(d, x - 6, ly - 6, 12, 12, 2), lamp(d, x, ly, 3.6, c["red"], glow=True))
-    d.add(note(d, "WS2811 strip", lx0 + 4 + 52, ly + 30, "middle", 12))
-    return d
-
-
-def voice_assistant(theme: str) -> Doc:
-    W, H = 320, 210
-    d = Doc(W, H, theme, "A microphone sends 16 kHz audio over I2S to an ESP32-S3, which sends it as one WAV "
-                         "file over an authenticated WebSocket to a Python server and plays the reply.")
-    c = d.c
-    d.add(page(d))
-    # Microphone.
-    mx, my = 36, 62
-    d.add(f'<rect x="{mx - 9}" y="{my}" width="18" height="34" rx="9" fill="{c["body"] if not d.layout else "none"}" '
-          f'stroke="{c["outline"]}" stroke-width="1.6"/>'
-          f'<path d="M{mx - 15} {my + 22} a15 15 0 0 0 30 0 M{mx} {my + 37} v12 M{mx - 9} {my + 49} h18" '
-          f'fill="none" stroke="{c["outline"]}" stroke-width="1.6" stroke-linecap="round"/>')
-    d.add(ref(d, "Mic", mx, my - 12, "middle"))
-    # ESP32-S3.
-    ex, ey, ew, eh = 88, 56, 96, 62
-    d.add(link(d, [(mx + 16, my + 17), (ex, my + 17)], "top"), note(d, "I²S", (mx + 16 + ex) / 2, my + 8, "middle", 12))
-    d.add(part(d, ex, ey, ew, eh, 3), ref(d, "ESP32-S3", ex, ey - 10))
-    d.add(d.text(SEMI, "1.5 MiB", ex + ew / 2, ey + 27, 15, c["ink"], "middle"),
-          note(d, "PSRAM buffer", ex + ew / 2, ey + 46, "middle", 12))
-    # Server.
-    sx, sy, sw, sh = 252, 62, 56, 50
-    d.add(f'<path d="M{ex + ew} {ey + eh / 2} H{sx}" stroke="{c["label"]}" stroke-width="1.6" stroke-dasharray="2 6" '
-          f'stroke-linecap="round"/>')
-    lx, ly = (ex + ew + sx) / 2, ey + eh / 2
-    d.add(f'<rect x="{lx - 7}" y="{ly - 4}" width="14" height="11" rx="2" fill="{c["page"]}" stroke="{c["label"]}" stroke-width="1.5"/>'
-          f'<path d="M{lx - 4} {ly - 4} V{ly - 8} a4 4 0 0 1 8 0 V{ly - 4}" fill="none" stroke="{c["label"]}" stroke-width="1.5"/>')
-    d.add(part(d, sx, sy, sw, sh, 3), ref(d, "Server", sx, sy - 10))
-    d.add(d.text(SEMI, "Python", sx + sw / 2, sy + 30, 14, c["ink"], "middle"))
-    d.add(note(d, "WebSocket", lx, ly + 26, "middle", 12))
-    # A short recording, drawn as a waveform.
-    heights = [6, 14, 26, 18, 34, 22, 40, 28, 16, 30, 20, 36, 24, 12, 28, 18, 8, 14, 22, 10]
-    base = 166
-    for i, h in enumerate(heights):
-        x = 40 + i * 12
-        d.add(f'<rect x="{x}" y="{base - h / 2:.1f}" width="5" height="{h}" rx="2.5" fill="{c["label"]}" fill-opacity=".85"/>')
-    d.add(note(d, "one 16 kHz WAV per press", 40 + 19 * 6, base + 36, "middle", 12))
-    return d
-
-
-def line_follower(theme: str) -> Doc:
-    W, H = 320, 210
-    d = Doc(W, H, theme, "Drawing of the line follower controller board, 150 by 150 mm: six IR sensors at "
-                         "the front edge, two ADCs, an ESP32 module, a motor driver, two motor connectors "
-                         "and a battery connector.")
-    c = d.c
-    d.add(page(d))
-    bx, by, bs = 40, 12, 150
+    bw, bh, gap = 52, 36, 6
+    rows = len(WALL_ROWS)
+    ww, wh = 7 * bw + 6 * gap, rows * bh + (rows - 1) * gap
+    wx, wy = W - 40 - ww, 12
+    spot = lambda col, row: (wx + col * (bw + gap), wy + (rows - 1 - row) * (bh + gap))
+    floor, px0, pdx = wy + wh, 64, 46
+    ground = f'stroke="{c["muted"]}" stroke-width="1.4" stroke-linecap="round"'
+    d.add(f'<path d="M40 {floor + 4} H{px0 + 5 * pdx + 24}" {ground}/>',
+          f'<path d="M{wx - 10} {floor + 4} H{wx + ww + 10}" {ground}/>',
+          note(d, "people in the zone", px0 + 2.5 * pdx, floor + 26, "middle"))
+    # The camera counts the people, the display shows the count, and each new count goes to the wall.
+    cy, dash = spot(0, 3)[1] + bh / 2, 16
+    arrivals = [2.1 + 1.2 * i for i in range(6)]
+    d.add(link(d, [(80, cy), (96, cy)], "top"), camera(d, 40, cy - 13),
+          counter(d, 96, cy - 26, [(0, "6"), (0.8, "0")] + [(a, str(i + 1)) for i, a in enumerate(arrivals)], T),
+          note(d, "people counted", 40, cy + 50))
+    wire = [(141, cy), (wx - 6, cy)]
+    d.add(link(d, wire, "top"))
     if d.layout:
-        d.add(f'<rect x="{bx}" y="{by}" width="{bs}" height="{bs}" rx="10" fill="{c["board"]}" stroke="{c["edge"]}" stroke-width="1.5"/>')
-        for hx, hy in [(bx + 12, by + 12), (bx + bs - 12, by + 12), (bx + 12, by + bs - 12), (bx + bs - 12, by + bs - 12)]:
-            d.add(f'<circle cx="{hx}" cy="{hy}" r="5" fill="{c["hole"]}" stroke="{c["pad"]}" stroke-width="2.4"/>')
-    else:
-        d.add(f'<rect x="{bx}" y="{by}" width="{bs}" height="{bs}" rx="10" fill="none" stroke="{c["edge"]}" stroke-width="1.6"/>')
-        for hx, hy in [(bx + 12, by + 12), (bx + bs - 12, by + 12), (bx + 12, by + bs - 12), (bx + bs - 12, by + bs - 12)]:
-            d.add(f'<circle cx="{hx}" cy="{hy}" r="4.5" fill="none" stroke="{c["edge"]}" stroke-width="1.4"/>')
-    cx = bx + bs / 2
-    # Six IR sensors in an arc along the front edge.
-    sensors = []
-    for i in range(6):
-        a = math.radians(-50 + 20 * i)
-        x, y = cx + 62 * math.sin(a), by + 22 + 62 * (1 - math.cos(a)) * 0.55
-        sensors.append((x, y))
-        d.add(f'<g transform="rotate({math.degrees(a):.1f} {x:.1f} {y:.1f})">{part(d, x - 6, y - 4, 12, 8, 1.5)}'
-              f'<circle cx="{x - 2.5:.1f}" cy="{y:.1f}" r="1.6" fill="{c["pad"]}"/>'
-              f'<circle cx="{x + 2.5:.1f}" cy="{y:.1f}" r="1.6" fill="{c["pad"]}"/></g>')
-    # Two ADCs, the ESP32 module, the motor driver.
-    adcs = [(cx - 44, by + 56), (cx + 22, by + 56)]
-    for k, (ax, ay) in enumerate(adcs):
-        d.add(part(d, ax, ay, 22, 16, 1.5))
-        for sx, sy in sensors[3 * k:3 * k + 3]:
-            d.add(link(d, [(sx, sy + 5), (sx, ay - 6 if abs(sx - (ax + 11)) > 2 else ay), (ax + 11, ay)], "top", 1.4 if d.layout else 1.1))
-    ux, uy = cx - 26, by + 80
-    d.add(part(d, ux, uy, 52, 36, 2), ref(d, "U1", ux + 26, uy + 22, "middle", 8))
-    for ax, ay in adcs:
-        d.add(link(d, [(ax + 11, ay + 16), (ax + 11, uy - 8), (ux + 26 + (-10 if ax < cx else 10), uy - 8), (ux + 26 + (-10 if ax < cx else 10), uy)],
-                   "bottom", 1.4 if d.layout else 1.1))
-    mx, my = cx - 14, by + 122
-    d.add(part(d, mx, my, 28, 16, 1.5))
-    d.add(link(d, [(cx, uy + 36), (cx, my)], "top", 1.4 if d.layout else 1.1))
-    for side in (-1, 1):
-        jx = cx + side * (bs / 2 - 16)
-        d.add(part(d, jx - 7, my - 4, 14, 24, 1.5),
-              f'<circle cx="{jx}" cy="{my + 3}" r="2.4" fill="{c["pad"]}"/><circle cx="{jx}" cy="{my + 13}" r="2.4" fill="{c["pad"]}"/>')
-        d.add(link(d, [(mx + (28 if side > 0 else 0), my + 8), (jx - side * 7, my + 8)], "top", 1.4 if d.layout else 1.1))
-    # Dimension lines.
-    dy = by + bs + 14
-    d.add(f'<path d="M{bx} {dy - 5} V{dy + 5} M{bx + bs} {dy - 5} V{dy + 5} M{bx} {dy} H{bx + bs}" stroke="{c["muted"]}" stroke-width="1.2"/>')
-    d.add(note(d, "150 × 150 mm", cx, dy + 18, "middle", 12))
-    d.add(ref(d, "2 layers", bx + bs + 18, by + 30), note(d, "ESP32-WROOM", bx + bs + 18, by + 52, size=12),
-          note(d, "6 IR sensors", bx + bs + 18, by + 70, size=12), note(d, "2S Li-ion, BMS", bx + bs + 18, by + 88, size=12))
-    return d
+        d.add(f'<rect x="{wx - 10}" y="{cy - 3}" width="8" height="6" rx="1" fill="{c["pad"]}"/>')
+    span = length(wire)
+    stops = [(0, f"stroke-dashoffset:{dash}")]
+    for a in arrivals:
+        stops += [(a - 0.05, f"stroke-dashoffset:{dash}"), (a + 0.2, f"stroke-dashoffset:{-span:.1f}"),
+                  (a + 0.21, f"stroke-dashoffset:{dash}")]
+    stops.append((T, f"stroke-dashoffset:{dash}"))
+    d.add(f'<path d="{poly(wire)}" fill="none" stroke="{c["pulse"]}" stroke-width="{3.2 if d.layout else 2.6}" '
+          f'stroke-linecap="round" stroke-dasharray="{dash} {span + 2 * dash:.1f}" stroke-dashoffset="{dash}" '
+          f'style="{d.anim(stops, T)}"/>')
+    box = lambda x, y, grow=0, rx=4: (f'<rect x="{x - grow:.1f}" y="{y - grow:.1f}" width="{bw + 2 * grow}" '
+                                      f'height="{bh + 2 * grow}" rx="{rx}"/>')
+    d.extra += f'<clipPath id="wall">{"".join(box(*spot(*cell)) for cell in WALL_CELLS)}</clipPath>'
+    # Each piece starts one row above the wall and falls one row every 0.15 s (the controller's default
+    # step). It flashes when it lands. At the start of the loop the people leave and the pieces fade out.
+    step, fade = 0.15, [(1.1, "ease-in-out"), (1.7, "")]
+    halos, blocks, people = [], [], []
+    for i, ((cells, tint), a) in enumerate(zip(PIECES, arrivals)):
+        colour = c["pieces"][tint]
+        rise = rows - min(r for _, r in cells)
+        spawn = a + 0.3
+        land = spawn + rise * step
+        up = f"translate(0px,{-rise * (bh + gap)}px)"
+        rects = "".join(box(*spot(*cell)) for cell in cells)
+        fall = d.anim([
+            (0, "transform:translate(0px,0px);opacity:1"),
+            (fade[0][0], f"transform:translate(0px,0px);opacity:1;animation-timing-function:{fade[0][1]}"),
+            (fade[1][0], "transform:translate(0px,0px);opacity:0"),
+            (fade[1][0] + 0.02, f"transform:{up};opacity:0"),
+            (fade[1][0] + 0.04, f"transform:{up};opacity:1"),
+            (spawn, f"transform:{up};opacity:1;animation-timing-function:steps({rise},end)"),
+            (land, "transform:translate(0px,0px);opacity:1"),
+            (T, "transform:translate(0px,0px);opacity:1"),
+        ], T)
+        flash = d.anim([(0, "opacity:0"), (land, "opacity:0"), (land + 0.01, "opacity:.55"),
+                        (land + 0.2, "opacity:0"), (T, "opacity:0")], T)
+        blocks.append(f'<g style="{fall}"><g fill="{colour}" stroke="{c["outline"]}" '
+                      f'stroke-opacity="{.6 if d.layout else 1}" stroke-width="1.2">{rects}</g>'
+                      f'<g fill="#fff" opacity="0" style="{flash}">{rects}</g></g>')
+        if d.layout:
+            glow = d.anim([(0, "opacity:1"), (fade[0][0], f"opacity:1;animation-timing-function:{fade[0][1]}"),
+                           (fade[1][0], "opacity:0"), (land, "opacity:0"), (land + 0.01, "opacity:1"),
+                           (T, "opacity:1")], T)
+            halo = "".join(box(*spot(*cell), grow=5, rx=8) for cell in cells)
+            halos.append(f'<g style="{glow}"><g fill="{colour}" opacity=".3">{halo}</g></g>')
+        show = d.anim([(0, "opacity:1"), (0.6, "opacity:1"), (1.0, "opacity:0"), (a, "opacity:0"),
+                       (a + 0.25, "opacity:1"), (T, "opacity:1")], T)
+        people.append(f'<g style="{show}">{person(d, px0 + i * pdx, floor)}</g>')
+    # The glow sits under the boxes, so that it shows in the gaps around a lit piece.
+    d.add(*halos, *(tile(d, *spot(*cell), bw, bh) for cell in WALL_CELLS),
+          f'<g clip-path="url(#wall)">{"".join(blocks)}</g>', *people)
+    return finish(d)
+
+
+def cube(d: Doc, x: float, y: float, s: float) -> tuple[str, str]:
+    """A glowing cube in oblique view, as (glow, body). The enclosing group gives the colour."""
+    c = d.c
+    dx, dy = 12, 10
+    top = poly([(x + 3, y), (x + 3 + dx, y - dy), (x + s + dx - 3, y - dy), (x + s - 3, y)]) + "Z"
+    side = poly([(x + s, y + 3), (x + s + dx, y - dy + 3), (x + s + dx, y + s - dy - 3), (x + s, y + s - 3)]) + "Z"
+    line = f'stroke="{c["outline"]}" stroke-opacity="{.75 if d.layout else 1}" stroke-width="1.3" stroke-linejoin="round"'
+    glow = (f'<rect x="{x - 7}" y="{y - 7}" width="{s + 14}" height="{s + 14}" rx="14" fill-opacity=".2"/>'
+            if d.layout else "")
+    body = (f'<path d="{side}" {line}/><path d="{side}" fill="#000" fill-opacity=".28"/>'
+            f'<path d="{top}" {line}/><path d="{top}" fill="#fff" fill-opacity=".3"/>'
+            f'<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="6" {line}/>')
+    return glow, body
+
+
+def color_connect(pal: dict) -> Doc:
+    """Cube A moves away, comes back and touches cube B, and B takes A's colour 0.5 s after the touch."""
+    W, H, T = 320, 210, 4.0
+    d = Doc(W, H, pal, "Animation of the Color Connect cubes: a red cube slides over and touches a blue cube, "
+                       "and right after the touch the blue cube turns red. A third cube waits beside them.")
+    c = d.c
+    red, blue, green = c["trio"]
+    s, y = 56, 104
+    ax, bx, cx, back = 58, 114, 226, 30
+    touch, done = 1.75, 2.25
+    dark = d.layout or c["panel"]
+    shadow = lambda x: (f'<ellipse cx="{x + s / 2 + 6}" cy="{y + s + 10}" rx="{s / 2 + 6}" ry="5" '
+                        f'fill="{"#000" if dark else c["muted"]}" fill-opacity="{.3 if dark else .18}"/>')
+    move = d.anim([(0, "transform:translate(0px,0px)"),
+                   (0.5, "transform:translate(0px,0px);animation-timing-function:ease-in-out"),
+                   (0.9, f"transform:translate({-back}px,0px)"),
+                   (1.3, f"transform:translate({-back}px,0px);animation-timing-function:ease-in"),
+                   (touch, "transform:translate(0px,0px)"), (T, "transform:translate(0px,0px)")], T)
+    trails = d.anim([(0, "opacity:0"), (1.3, "opacity:0"), (1.36, "opacity:1"), (touch - 0.04, "opacity:1"),
+                     (touch + 0.04, "opacity:0"), (T, "opacity:0")], T)
+    lines = "".join(f'<path d="M{ax - 20 + 4 * (k % 2)} {y + 16 + 14 * k} H{ax - 7}" stroke="{c["muted"]}" '
+                    f'stroke-width="1.6" stroke-linecap="round"/>' for k in range(3))
+    # B goes back to blue when A leaves, and turns red 0.5 s after A touches it again.
+    turn = d.anim([(0, f"fill:{red}"), (0.6, f"fill:{red}"), (0.62, f"fill:{blue}"), (done - 0.02, f"fill:{blue}"),
+                   (done, f"fill:{red}"), (T, f"fill:{red}")], T)
+    pop = d.anim([(0, "transform:scale(1)"), (done, "transform:scale(1)"), (done + 0.1, "transform:scale(1.07)"),
+                  (done + 0.26, "transform:scale(1)"), (T, "transform:scale(1)")], T)
+    d.css.append(".pop,.flash{transform-box:fill-box;transform-origin:center}")
+    (glow_a, body_a), (glow_b, body_b), (glow_c, body_c) = (cube(d, x, y, s) for x in (ax, bx, cx))
+    # B is nearer than A in this view, so B is drawn last and hides A's side face when they touch.
+    d.add(shadow(bx), shadow(cx), f'<g style="{move}">{shadow(ax)}<g style="{trails}">{lines}</g></g>',
+          f'<g fill="{green}">{glow_c}{body_c}</g>', f'<g fill="{red}" style="{move}">{glow_a}</g>',
+          f'<g fill="{red}" style="{turn}">{glow_b}</g>', f'<g fill="{red}" style="{move}">{body_a}</g>',
+          f'<g class="pop" style="{pop}"><g fill="{red}" style="{turn}">{body_b}</g></g>')
+    # A ring opens from the point of contact during the 0.5 s.
+    flash = d.anim([(0, "opacity:0;transform:scale(.4)"), (touch, "opacity:0;transform:scale(.4)"),
+                    (touch + 0.02, "opacity:.95;transform:scale(.4)"), (done, "opacity:0;transform:scale(1.7)"),
+                    (T, "opacity:0;transform:scale(1.7)")], T)
+    d.add(f'<circle class="flash" cx="{bx}" cy="{y + s / 2}" r="12" fill="none" stroke="{c["pulse"]}" '
+          f'stroke-width="2.5" opacity="0" style="{flash}"/>')
+    return finish(d)
+
+
+def visitor(d: Doc, x: float, foot: float, fill: str) -> str:
+    """A visitor seen from the front, in a shirt of the given fill."""
+    c = d.c
+    line = f'stroke="{c["muted"]}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"'
+    shirt = (f"M{x - 8} {foot - 88} L{x - 20} {foot - 85} L{x - 29} {foot - 66} L{x - 22} {foot - 63} "
+             f"L{x - 19} {foot - 72} V{foot - 44} H{x + 19} V{foot - 72} L{x + 22} {foot - 63} L{x + 29} {foot - 66} "
+             f"L{x + 20} {foot - 85} L{x + 8} {foot - 88} Q{x} {foot - 82} {x - 8} {foot - 88}Z")
+    legs = (f"M{x - 18} {foot - 44} L{x - 16} {foot} H{x - 3} L{x} {foot - 30} L{x + 3} {foot} H{x + 16} "
+            f"L{x + 18} {foot - 44}")
+    arms = f"M{x - 25.5} {foot - 64.5} L{x - 26} {foot - 42} M{x + 25.5} {foot - 64.5} L{x + 26} {foot - 42}"
+    return (f'<circle cx="{x}" cy="{foot - 100}" r="9.5" fill="none" {line}/>'
+            f'<path d="{legs}" fill="none" {line}/><path d="{arms}" fill="none" {line}/>'
+            f'<path d="{shirt}" fill="{fill}" {line}/>')
+
+
+# The colour detector's gateway, as built: 25 light boxes. Two pillars of 4 boxes carry a lintel of 3, which
+# rests on the inner halves of the pillar tops, and steps of 3, 2, 1 and 1 boxes run out from each pillar.
+# A strip runs through each side from the outer ground box (box 1): along the steps, up the pillar and over
+# the lintel, 13 boxes on the left and 12 on the right. A new colour opens like a curtain from the middle
+# chip of each strip, in box 7, out to both ends.
+GATE_STEPS = (1, 1, 2, 3)                  # the steps' heights, from the outer end to the pillar
+GATE_PILLAR = 4
+GATE_COLUMNS = 2 * len(GATE_STEPS) + 4     # steps, a pillar, the opening of 2 boxes, a pillar, steps
+GATE_LINTEL = ((4.5, 5.5), (6.5,))         # the lintel's columns: two on the left strip, one on the right
+
+
+def gate_boxes():
+    """The gateway's boxes as (column, row, boxes from the curtain's start), with row 0 on the ground. The
+    strip goes up and down the columns in turn, so box 7 is the ground box beside the pillar."""
+    boxes = []
+    for side, lintel in zip((-1, 1), GATE_LINTEL):
+        strip = []
+        for k, h in enumerate(GATE_STEPS + (GATE_PILLAR,)):
+            x = k if side < 0 else GATE_COLUMNS - 1 - k
+            strip += [(x, r) for r in (range(h) if k % 2 == 0 else range(h - 1, -1, -1))]
+        strip += [(x, GATE_PILLAR) for x in lintel]
+        start = sum(GATE_STEPS) - 1
+        boxes += [(x, r, abs(i - start)) for i, (x, r) in enumerate(strip)]
+    return boxes
+
+
+def colour_detector(pal: dict) -> Doc:
+    """Three visitors in turn walk up to the gateway. The camera on the left pillar reads the main colour of
+    each shirt, the gateway takes that colour and the visitor walks through. Each colour stays until the next
+    visitor's colour is found."""
+    W, H, T = 840, 252, 11.4
+    red, blue, third = pal["trio"]
+    r, g, b = (int(third[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    third_name = "green" if 75 < 360 * colorsys.rgb_to_hls(r, g, b)[0] < 170 else "yellow"
+    d = Doc(W, H, pal, "Animation of the clothing colour detector: a gateway of 25 light boxes, with two pillars "
+                       "of 4 boxes, a lintel of 3 boxes on top and steps of 3, 2, 1 and 1 boxes on each side. "
+                       f"Three visitors walk up to it in turn, in a red plaid shirt, a blue shirt and a {third_name} "
+                       "striped shirt. A camera on the left pillar reads the main colour of each shirt, and the "
+                       "gateway changes to that colour: the new colour starts at the foot of each pillar and "
+                       "spreads up over the lintel and out along the steps. Then the visitor walks through the "
+                       "gateway.")
+    c = d.c
+    colours = [red, blue, third]
+    floor, p, gap = 238, 44, 4
+    s = p - gap
+    x0 = (W - GATE_COLUMNS * p) // 2
+    spot = lambda col, row: (x0 + col * p + gap / 2, floor - (row + 1) * p + gap / 2)
+    d.add(f'<path d="M{x0 - 30} {floor} H{x0 + GATE_COLUMNS * p + 30}" stroke="{c["muted"]}" stroke-width="1.4" '
+          f'stroke-linecap="round"/>')
+    # A visit: the visitor steps into the opening, the camera scans the shirt, the corner marks take its main
+    # colour, the gateway changes, and the visitor walks on through the gateway.
+    starts = [3.8 * i for i in range(3)]
+    scan = [(t + 0.95, t + 1.65) for t in starts]
+    curtain = [t + 1.75 for t in starts]
+    walk = [t + 2.9 for t in starts]
+    # Each box changes to the new colour in 0.15 s when the curtain reaches it, 0.2 s a box from box 7.
+    boxes = gate_boxes()
+    fills = {}
+    for far in sorted({f for _, _, f in boxes}):
+        stops, last = [(0, f"fill:{colours[2]}")], colours[2]
+        for start, col in zip(curtain, colours):
+            t = start + 0.2 * far
+            stops += [(t, f"fill:{last}"), (t + 0.15, f"fill:{col}")]
+            last = col
+        fills[far] = d.anim(stops + [(T, f"fill:{last}")], T)
+    placed = [(*spot(col, row), far) for col, row, far in boxes]
+    if d.layout:      # the glow sits under the boxes, so that it shows in the gaps
+        d.add(*(f'<rect x="{x - 4:.1f}" y="{y - 4:.1f}" width="{s + 8}" height="{s + 8}" rx="8" '
+                f'fill="{colours[2]}" opacity=".3" style="{fills[far]}"/>' for x, y, far in placed))
+    d.add(*(f'<rect x="{x:.1f}" y="{y:.1f}" width="{s}" height="{s}" rx="4" fill="{colours[2]}" '
+            f'stroke="{c["outline"]}" stroke-opacity="{.6 if d.layout else 1}" stroke-width="1.2" '
+            f'style="{fills[far]}"/>' for x, y, far in placed))
+    # The camera sits on the outer half of the left pillar's top, beside the lintel.
+    px, top = spot(len(GATE_STEPS), GATE_PILLAR - 1)
+    lens = (px + 10, top - 5.5)
+    d.add(part(d, px + 1, top - 11, 18, 11, 2),
+          f'<circle cx="{lens[0]}" cy="{lens[1]}" r="3" fill="{c["hole"] if d.layout else c["body"]}" '
+          f'stroke="{c["pad"]}" stroke-width="1.4"/>')
+    # The visitor stands in the opening, drawn 1.1 times the usual size: a person is about 0.7 times as tall
+    # as a pillar of 4 boxes.
+    vx, k = W // 2, 1.1
+    box_l, box_t, box_r, box_b = vx - 37, floor - 103, vx + 37, floor - 42
+    d.extra += (f'<pattern id="plaid" width="14" height="14" patternUnits="userSpaceOnUse">'
+                f'<rect width="14" height="14" fill="{red}"/>'
+                f'<rect y="4" width="14" height="2.5" fill="{blue}" fill-opacity=".85"/>'
+                f'<rect x="4" width="2.5" height="14" fill="{blue}" fill-opacity=".85"/>'
+                f'<rect y="10.5" width="14" height="1.3" fill="#fff" fill-opacity=".45"/></pattern>'
+                f'<pattern id="stripes" width="10" height="10" patternUnits="userSpaceOnUse">'
+                f'<rect width="10" height="10" fill="{third}"/><rect width="3.5" height="10" fill="#fff" '
+                f'fill-opacity=".32"/></pattern>')
+    # To walk through, the visitor shrinks to 0.8 about the feet and moves 10 px up, as if farther away.
+    at = lambda dx, dy, q: f"transform:translate({dx:.1f}px,{dy:.1f}px) scale({q})"
+    away, near, q = at(-24, 0, 1), at(0, 0, 1), 0.8
+    through = at(vx * (1 - q), floor * (1 - q) - 10, q)
+    for i, fill in enumerate(("url(#plaid)", blue, "url(#stripes)")):
+        come = starts[i] + 0.35
+        stops = [(0, f"opacity:0;{away}"), (come, f"opacity:0;{away};animation-timing-function:ease-out"),
+                 (come + 0.5, f"opacity:1;{near}"), (walk[i], f"opacity:1;{near};animation-timing-function:ease-in"),
+                 (walk[i] + 0.7, f"opacity:0;{through}"), (walk[i] + 0.72, f"opacity:0;{away}"), (T, f"opacity:0;{away}")]
+        d.add(f'<g opacity="{1 if i == 2 else 0}" style="{d.anim(stops, T)}"><g transform="translate({vx} {floor}) '
+              f'scale({k}) translate({-vx} {-floor})">{visitor(d, vx, floor, fill)}</g></g>')
+    marks = (f"M{box_l} {box_t + 9} V{box_t} H{box_l + 9} M{box_r - 9} {box_t} H{box_r} V{box_t + 9} "
+             f"M{box_r} {box_b - 9} V{box_b} H{box_r - 9} M{box_l + 9} {box_b} H{box_l} V{box_b - 9}")
+    stops = [(0, f"opacity:0;stroke:{c['pulse']}")]
+    for i, (a, z) in enumerate(scan):
+        stops += [(a - 0.02, f"opacity:0;stroke:{c['pulse']}"), (a + 0.02, f"opacity:1;stroke:{c['pulse']}"),
+                  (z - 0.02, f"opacity:1;stroke:{c['pulse']}"), (z + 0.02, f"opacity:1;stroke:{colours[i]}"),
+                  (walk[i], f"opacity:1;stroke:{colours[i]}"), (walk[i] + 0.25, f"opacity:0;stroke:{colours[i]}")]
+    stops.append((T, f"opacity:0;stroke:{colours[2]}"))
+    d.add(f'<path d="{marks}" fill="none" stroke="{colours[2]}" stroke-width="2.4" stroke-linecap="round" '
+          f'stroke-linejoin="round" style="{d.anim(stops, T)}"/>')
+    drop, still = box_b - box_t - 8, "transform:translate(0px,0px)"
+    stops = [(0, f"opacity:0;{still}")]
+    for a, z in scan:
+        stops += [(a, f"opacity:0;{still}"), (a + 0.02, f"opacity:1;{still}"),
+                  (z - 0.05, f"opacity:1;transform:translate(0px,{drop}px)"),
+                  (z, f"opacity:0;transform:translate(0px,{drop}px)"), (z + 0.02, f"opacity:0;{still}")]
+    stops.append((T, f"opacity:0;{still}"))
+    d.add(f'<g opacity="0" style="{d.anim(stops, T)}"><rect x="{box_l + 4}" y="{box_t - 4}" width="{box_r - box_l - 8}" '
+          f'height="8" fill="{c["pulse"]}" fill-opacity=".22"/><path d="M{box_l + 4} {box_t + 4} H{box_r - 4}" '
+          f'stroke="{c["pulse"]}" stroke-width="2.2" stroke-linecap="round"/></g>')
+    # While it scans, the camera's lens lights and its view shows as two dashed lines to the shirt.
+    look = d.anim([(0, "opacity:0")] + [st for a, z in scan for st in
+                  ((a - 0.02, "opacity:0"), (a + 0.02, "opacity:1"), (z - 0.02, "opacity:1"), (z + 0.05, "opacity:0"))]
+                  + [(T, "opacity:0")], T)
+    d.add(f'<path d="M{lens[0]} {lens[1]} L{box_l + 6} {box_t + 6} M{lens[0]} {lens[1]} L{box_r - 6} {box_t + 6}" '
+          f'stroke="{c["pulse"]}" stroke-width="1.4" stroke-dasharray="3 4" stroke-linecap="round" opacity="0" '
+          f'style="{look}"/>',
+          f'<circle cx="{lens[0]}" cy="{lens[1]}" r="3" fill="{c["pulse"]}" opacity="0" style="{look}"/>')
+    return finish(d)
+
+
+def voice_assistant(pal: dict) -> Doc:
+    """Hold the button and speak; the recording fills one row, the spoken reply fills the next."""
+    W, H, T = 320, 210, 7.0
+    d = Doc(W, H, pal, "Animation of the push-to-talk voice assistant: a button is held while a voice "
+                       "waveform records, then the reply plays back as a second waveform.")
+    c = d.c
+    bx, by = 62, 100
+    d.css.append(".bar,.press{transform-box:fill-box;transform-origin:center}")
+    ring = d.anim([(0, "opacity:0"), (1.15, "opacity:0"), (1.25, "opacity:.9"), (3.35, "opacity:.9"),
+                   (3.45, "opacity:0"), (T, "opacity:0")], T)
+    press = d.anim([(0, "transform:scale(1)"), (1.15, "transform:scale(1)"), (1.25, "transform:scale(.92)"),
+                    (3.35, "transform:scale(.92)"), (3.45, "transform:scale(1)"), (T, "transform:scale(1)")], T)
+    face = c["board"] if d.layout else c["body"]
+    rim = c["pad"] if d.layout else c["outline"]
+    mic = c["label"] if d.layout else c["outline"]
+    d.add(f'<circle cx="{bx}" cy="{by}" r="39" fill="none" stroke="{c["pulse"]}" stroke-width="2.5" opacity="0" '
+          f'style="{ring}"/>')
+    d.add(f'<g class="press" style="{press}"><circle cx="{bx}" cy="{by}" r="30" fill="{face}" stroke="{rim}" '
+          f'stroke-width="2.2"/><rect x="{bx - 6}" y="{by - 15}" width="12" height="20" rx="6" fill="none" '
+          f'stroke="{mic}" stroke-width="1.8"/><path d="M{bx - 11} {by - 2} a11 11 0 0 0 22 0 M{bx} {by + 9} '
+          f'v6 M{bx - 6} {by + 15} h12" fill="none" stroke="{mic}" stroke-width="1.8" stroke-linecap="round"/></g>')
+    d.add(d.stroke("Hold to talk", bx, by + 58, 8, c["label"], "middle", weight=1.25))
+    x0, pitch = 122, 11.2
+    rows = [(78, "Voice", c["blue"], [8, 14, 24, 18, 30, 22, 36, 26, 16, 28, 20, 32, 22, 12, 18, 10], 1.35, 0.12),
+            (138, "Reply", c["pad"], [10, 18, 12, 26, 20, 34, 24, 30, 18, 26, 14, 22, 28, 16, 12, 8], 4.3, 0.09)]
+    for yc, name, color, heights, t0, step in rows:
+        d.add(d.stroke(name, x0, yc - 26, 8, c["label"], weight=1.25))
+        for i, h in enumerate(heights):
+            t = t0 + step * i
+            grow = d.anim([(0, "transform:scaleY(1)"), (0.5, "transform:scaleY(1)"), (0.9, "transform:scaleY(.12)"),
+                           (t, "transform:scaleY(.12)"), (t + 0.14, "transform:scaleY(1.15)"),
+                           (t + 0.24, "transform:scaleY(1)"), (T, "transform:scaleY(1)")], T)
+            d.add(f'<rect class="bar" x="{x0 + i * pitch:.1f}" y="{yc - h / 2:.1f}" width="6" height="{h}" rx="3" '
+                  f'fill="{color}" style="{grow}"/>')
+    # Three dots after the Reply label while the reply is on its way.
+    dots_x = x0 + STROKE.width("Reply", 8) + 7
+    for k in range(3):
+        o = 0.08 * k
+        wait = d.anim([(0, "opacity:0"), (3.5 + o, "opacity:0"), (3.6 + o, "opacity:1"), (3.75 + o, "opacity:.3"),
+                       (3.9 + o, "opacity:1"), (4.05 + o, "opacity:.3"), (4.2 + o, "opacity:0"), (T, "opacity:0")], T)
+        d.add(f'<circle cx="{dots_x + 7 * k:.1f}" cy="{rows[1][0] - 28}" r="2" fill="{c["muted"]}" opacity="0" style="{wait}"/>')
+    return finish(d)
+
+
+def closed_curve(points, steps: int = 30):
+    """A closed Catmull-Rom curve through the points, as a dense polyline."""
+    out, n = [], len(points)
+    for i in range(n):
+        p0, p1, p2, p3 = points[i - 1], points[i], points[(i + 1) % n], points[(i + 2) % n]
+        for s in range(steps):
+            t = s / steps
+            out.append(tuple(0.5 * (2 * p1[j] + (p2[j] - p0[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t * t
+                                    + (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * t ** 3) for j in (0, 1)))
+    return out
+
+
+def along(points, n: int):
+    """n + 1 evenly spaced positions and headings around a closed polyline; headings never jump."""
+    loop = points + points[:1]
+    dist = [0.0]
+    for a, b in zip(loop, loop[1:]):
+        dist.append(dist[-1] + math.dist(a, b))
+    out, j, prev = [], 0, None
+    for i in range(n + 1):
+        target = dist[-1] * i / n
+        while j < len(dist) - 2 and dist[j + 1] < target:
+            j += 1
+        (xa, ya), (xb, yb) = loop[j], loop[j + 1]
+        f = (target - dist[j]) / ((dist[j + 1] - dist[j]) or 1)
+        angle = math.degrees(math.atan2(yb - ya, xb - xa))
+        if prev is not None:
+            angle += 360 * round((prev - angle) / 360)
+        prev = angle
+        out.append((xa + (xb - xa) * f, ya + (yb - ya) * f, angle))
+    return out
+
+
+def robot(d: Doc) -> str:
+    """The line follower from above, facing right, with the middle IR sensors on the line."""
+    c = d.c
+    fill = c["board"] if d.layout else c["body"]
+    wheels = "".join(f'<rect x="-13" y="{y}" width="16" height="6" rx="2" fill="{c["muted"]}"/>' for y in (-21, 15))
+    sensors = "".join(f'<circle cx="20" cy="{-10.5 + 4.2 * k:.1f}" r="1.6" fill="{c["red"] if k in (2, 3) else c["muted"]}"/>'
+                      for k in range(6))
+    return (f'{wheels}<rect x="-18" y="-15" width="36" height="30" rx="5" fill="{fill}" stroke="{c["outline"]}" '
+            f'stroke-width="1.4"/><rect x="-11" y="-7" width="15" height="14" rx="1.5" fill="none" '
+            f'stroke="{c["outline"]}" stroke-opacity=".7" stroke-width="1.1"/><rect x="17" y="-13" width="6" '
+            f'height="26" rx="2" fill="{fill}" stroke="{c["pad"]}" stroke-width="1.2"/>{sensors}')
+
+
+TRACK = [(70, 40), (160, 34), (252, 42), (290, 96), (268, 158), (214, 172), (176, 140), (128, 168), (62, 170),
+         (32, 108)]
+
+
+def line_follower(pal: dict) -> Doc:
+    """The robot drives round a closed track and stays on the line."""
+    W, H, T = 320, 210, 7.0
+    d = Doc(W, H, pal, "Animation of the line follower robot: the robot drives round a closed track with "
+                       "curves and stays on the line.")
+    c = d.c
+    curve = closed_curve(TRACK)
+    d.add(f'<path d="{poly(curve)}Z" fill="none" stroke="{c["top"]}" stroke-width="9" stroke-linejoin="round" '
+          f'stroke-opacity=".9"/>')
+    steps = along(curve, 90)
+    drive = d.anim([(T * i / 90, f"transform:translate({x:.1f}px,{y:.1f}px) rotate({a:.1f}deg)")
+                    for i, (x, y, a) in enumerate(steps)], T)
+    x, y, a = steps[0]
+    d.add(f'<g transform="translate({x:.1f} {y:.1f}) rotate({a:.1f})" style="{drive}">{robot(d)}</g>')
+    return finish(d)
+
+
+def mix(a: str, b: str, t: float) -> str:
+    """The colour at a fraction t of the way from colour a to colour b."""
+    pa, pb = ([int(x[i:i + 2], 16) for i in (1, 3, 5)] for x in (a, b))
+    return "#" + "".join(f"{round(u + (v - u) * t):02x}" for u, v in zip(pa, pb))
+
+
+def pot_body(cx: float, cy: float, r: float, ry: float) -> str:
+    """A big round bowl below the front half of its rim: a short lip, a deep round belly and a small base."""
+    k = lambda dx, dy: f"{cx + dx * r:.1f} {cy + dy * r:.1f}"
+    return (f"M{k(-1, 0)} L{k(-1, .07)} C{k(-1.02, .13)} {k(-1.15, .32)} {k(-1.14, .55)} "
+            f"C{k(-1.13, .8)} {k(-.85, 1.05)} {k(-.5, 1.1)} A{.5 * r:.1f} {.5 * ry:.1f} 0 0 0 {k(.5, 1.1)} "
+            f"C{k(.85, 1.05)} {k(1.13, .8)} {k(1.14, .55)} C{k(1.15, .32)} {k(1.02, .13)} {k(1, .07)} "
+            f"L{k(1, 0)} A{r:.1f} {ry:.1f} 0 0 1 {k(-1, 0)}Z")
+
+
+def hand(d: Doc) -> str:
+    """A hand from above that points down with its index finger; the fingertip is at (0, 0)."""
+    c = d.c
+    line = f'stroke="{c["muted"]}" stroke-linejoin="round" stroke-linecap="round"'
+    return (f'<path d="M-14 -280 V-72 Q-14 -63 -8 -60 V-8 A8 8 0 0 0 8 -8 V-52 Q8 -46 14.5 -46 Q21 -46 21 -52 '
+            f'Q21 -47 27 -48 Q33 -49 33 -56 Q34 -60 34 -68 V-280" fill="{bg(c)}" {line} stroke-width="2"/>'
+            f'<path d="M-4.6 -18 H4.6 V-9 A4.6 4.6 0 0 1 -4.6 -9 Z M-5 -32 Q0 -30 5 -32" fill="none" {line} '
+            f'stroke-width="1.5"/>')
+
+
+NOTE_GLYPH = ('<ellipse rx="4.4" ry="3.2" transform="rotate(-22)"/><path d="M3.1 -1 V-17 H4.6 V-1 Z"/>'
+              '<path d="M4.6 -17 C5.4 -13 10.5 -12 9.2 -6.2 C8.6 -9.4 6.6 -10.6 4.6 -11 Z"/>')
+
+
+def water_bowls(pal: dict) -> Doc:
+    """Five big bowls in two staggered rows. At power-on they run the station's start show and then glow warm
+    white; a finger dips into one bowl after another, and each touched bowl shows its own colour for a moment."""
+    W, H, T = 840, 226, 11.4
+    d = Doc(W, H, pal, "Animation of the water-bowl installation: five big bowls of water stand on the floor in "
+                       "two staggered rows. At power-on the bowls light up one by one in their own colours, then "
+                       "all of them show red, green and blue, and then they glow warm white. A finger dips into "
+                       "one bowl after another: the touched bowl changes to its own colour, ripples spread on the "
+                       "water and a note rises, then the bowl fades back to warm white.")
+    c = d.c
+    squash = 0.36                              # how flat a circle looks in this view from above
+    # (centre x, rim centre y, rim radius): the front row is lower and bigger than the back row.
+    bowls = [(140, 120, 68), (280, 74, 58), (420, 120, 68), (560, 74, 58), (700, 120, 68)]
+    colours = c["bowls"]
+    idle = mix(c["lit"], "#ffffff", 0.5)
+    dim = c["off"] if d.layout else c["body"]
+    rim_fill = mix(dim, c["outline"], 0.12)
+    edge = lambda o=1.0, w=1.4: f'stroke="{c["outline"]}" stroke-opacity="{o * (.75 if d.layout else 1):.2f}" stroke-width="{w}"'
+    line = edge()
+    dark = d.layout or c["panel"]
+    up = 30                                    # the fingertip above all rims, between two touches
+    d.css.append(".ripple,.rise{transform-box:fill-box;transform-origin:center}")
+
+    # The station's start show, with its own step times: each bowl alone in its own colour for 0.3 s, then
+    # every bowl red, green and blue for 0.25 s each, then every bowl in its own colour, fading out. (The
+    # show also runs one white LED along the chain; the drawing leaves that out.) Then the idle glow comes up.
+    walk = [0.3 + 0.3 * k for k in range(len(bowls))]
+    rgb = walk[-1] + 0.3
+    chord = rgb + 3 * 0.25
+    touches = [(0, 4.4), (1, 5.5), (3, 6.6), (4, 7.7), (2, 8.8)]
+    last = touches[-1][0]
+    warm = d.anim([(0, "opacity:0"), (chord + 0.9, "opacity:0"), (chord + 1.5, "opacity:1"), (T - 0.6, "opacity:1"),
+                   (T - 0.1, "opacity:0"), (T, "opacity:0")], T)
+    flood = [d.anim([(0, "opacity:0"), (rgb + 0.25 * j, "opacity:0"), (rgb + 0.25 * j + 0.02, "opacity:1"),
+                     (rgb + 0.25 * j + 0.25, "opacity:1"), (rgb + 0.25 * j + 0.27, "opacity:0"), (T, "opacity:0")], T)
+             for j in range(3)]
+    shine = []
+    for k in range(len(bowls)):
+        stops = [(0, "opacity:0"), (walk[k], "opacity:0"), (walk[k] + 0.02, "opacity:1"),
+                 (walk[k] + 0.3, "opacity:1"), (walk[k] + 0.32, "opacity:0"),
+                 (chord, "opacity:0"), (chord + 0.02, "opacity:1"), (chord + 1.0, "opacity:0")]
+        for b, t in touches:
+            if b == k:
+                stops += [(t, "opacity:0"), (t + 0.05, "opacity:1"),
+                          (t + 0.35, "opacity:1;animation-timing-function:ease-out"), (t + 1.65, "opacity:0")]
+        stops.append((T, "opacity:0"))
+        shine.append(d.anim(stops, T))
+
+    d.extra += (f'<radialGradient id="spill-idle"><stop offset="0" stop-color="{idle}" stop-opacity=".45"/>'
+                f'<stop offset="1" stop-color="{idle}" stop-opacity="0"/></radialGradient>')
+    back, front, water_at = [], [], []
+    for k, ((cx, cy, r), col) in enumerate(zip(bowls, colours)):
+        ry = r * squash
+        rw, ryw, cyw = 0.82 * r, 0.82 * ry, cy + 3
+        water_at.append((cx, cyw, rw, ryw))
+        lit = f'opacity="{1 if k == last else 0}" style="{shine[k]}"'
+        glow = f'opacity="1" style="{warm}"'
+        d.extra += (f'<radialGradient id="spill{k}"><stop offset="0" stop-color="{col}" stop-opacity=".55"/>'
+                    f'<stop offset="1" stop-color="{col}" stop-opacity="0"/></radialGradient>')
+        spill = f'cx="{cx}" cy="{cy - 0.1 * r:.1f}" rx="{1.35 * r:.1f}" ry="{0.85 * r:.1f}"'
+        band = "".join(f'<path d="M{cx - w * r:.1f} {cy + dy * r:.1f} A{w * r:.1f} {w * ry:.1f} 0 0 0 '
+                       f'{cx + w * r:.1f} {cy + dy * r:.1f}" fill="none" {edge(.5, 1)}/>'
+                       for dy, w in ((0.3, 1.125), (0.46, 1.14)))
+        dots = "".join(f"M{cx + 1.135 * r * math.cos(a):.1f} {cy + 0.38 * r + 1.135 * ry * math.sin(a):.1f}h0"
+                       for a in (math.radians(15 + 15 * i) for i in range(11)))
+        surface = f'cx="{cx}" cy="{cyw}" rx="{rw:.1f}" ry="{ryw:.1f}"'
+        half = f"M{cx - rw:.1f} {cyw} A{rw:.1f} {ryw:.1f} 0 0 0 {cx + rw:.1f} {cyw}Z"
+        # The red, green and blue steps of the start show use the colours of the first three bowls.
+        rgb_spill = "".join(f'<g opacity="0" style="{flood[j]}"><ellipse {spill} fill="url(#spill{j})"/></g>'
+                            for j in range(3))
+        rgb_water = "".join(f'<g opacity="0" style="{flood[j]}"><ellipse {surface} fill="{colours[j]}"/></g>'
+                            for j in range(3))
+        back.append(
+            f'<ellipse cx="{cx}" cy="{cy + 1.1 * r:.1f}" rx="{0.8 * r:.1f}" ry="{0.2 * r:.1f}" '
+            f'fill="{"#000" if dark else c["muted"]}" fill-opacity="{.3 if dark else .15}"/>'
+            + (f'<g {glow}><ellipse {spill} fill="url(#spill-idle)"/></g>'
+               f'<g {lit}><ellipse {spill} fill="url(#spill{k})"/></g>{rgb_spill}' if d.layout else "")
+            + f'<path d="{pot_body(cx, cy, r, ry)}" fill="{dim}" {line} stroke-linejoin="round"/>{band}'
+            f'<path d="{dots}" stroke="{c["outline"]}" stroke-opacity=".6" stroke-width="3" stroke-linecap="round"/>'
+            f'<ellipse cx="{cx}" cy="{cy}" rx="{r}" ry="{ry:.1f}" fill="{rim_fill}" {line}/>'
+            f'<ellipse cx="{cx}" cy="{cy + 1}" rx="{0.9 * r:.1f}" ry="{0.9 * ry:.1f}" fill="{c["hole"]}" {edge(.5)}/>'
+            f'<g {glow}><ellipse {surface} fill="{idle}"/></g><g {lit}><ellipse {surface} fill="{col}"/></g>'
+            f'{rgb_water}')
+        # Over the finger: the front half of the water again, so that a fingertip under the surface takes
+        # the water's colour, then the rings that the light shows on the bottom of the bowl.
+        rings = "".join(f'<ellipse cx="{cx}" cy="{cyw}" rx="{f * rw:.1f}" ry="{f * ryw:.1f}" fill="none" '
+                        f'stroke="#000" stroke-opacity=".1"/>' for f in (0.3, 0.55, 0.8))
+        front.append(f'<g {glow}><path d="{half}" fill="{idle}" fill-opacity=".6"/></g>'
+                     f'<g {lit}><path d="{half}" fill="{col}" fill-opacity=".6"/></g>{rings}')
+
+    # The finger: it shows up above the first bowl, dips into each bowl of the phrase and stays a moment
+    # in the last one. It is drawn smaller than the drawing scale, so that the bowls look big.
+    def at(t, x, y, o, ease=""):
+        timing = f";animation-timing-function:{ease}" if ease else ""
+        return (t, f"transform:translate({x}px,{y}px);opacity:{o}{timing}")
+    dips = [(cx, round(cyw + 4)) for cx, cyw, _, _ in water_at]
+    x0, first = dips[touches[0][0]][0], touches[0][1]
+    moves = [at(0, x0, up - 14, 0), at(first - 0.6, x0, up - 14, 0, "ease-out"), at(first - 0.35, x0, up, 1)]
+    for i, (k, t) in enumerate(touches):
+        x, y = dips[k]
+        hold = 1.0 if i == len(touches) - 1 else 0.25
+        moves += [at(t - 0.22, x, up, 1, "ease-in"), at(t, x, y, 1),
+                  at(t + hold, x, y, 1, "ease-out"), at(t + hold + 0.2, x, up, 1, "ease-in-out")]
+    end = touches[-1][1] + 1.0 + 0.2
+    xl, yl = dips[last]
+    moves += [at(end + 0.2, xl, up, 1, "ease-in"), at(end + 0.5, xl, up - 14, 0), at(T, x0, up - 14, 0)]
+    # On a board or sheet, the hand stops just inside the edge, so that it does not cover the edge line.
+    top = 1.5 - PANEL_PAD if c["panel"] else 0
+    d.extra += f'<clipPath id="reach"><rect x="-20" y="{top}" width="{W + 40}" height="{H + 40}"/></clipPath>'
+    finger = (f'<g clip-path="url(#reach)"><g transform="translate({xl} {yl})" style="{d.anim(moves, T)}">'
+              f'<g transform="scale(.75)">{hand(d)}</g></g></g>')
+
+    # Ripples on the water and a rising note for each touch.
+    marks = []
+    for k, t in touches:
+        cx, cyw, rw, ryw = water_at[k]
+        for j, delay in enumerate((0, 0.16)):
+            s = t + delay
+            grow = d.anim([(0, "opacity:0;transform:scale(.25)"), (s, "opacity:0;transform:scale(.25)"),
+                           (s + 0.02, "opacity:1;transform:scale(.25)"), (s + 1.0, "opacity:0;transform:scale(1.1)"),
+                           (T, "opacity:0;transform:scale(1.1)")], T)
+            shown = .8 if (k == last and j == 0) else 0
+            marks.append(f'<ellipse class="ripple" cx="{cx}" cy="{cyw}" rx="{0.8 * rw:.1f}" ry="{0.8 * ryw:.1f}" '
+                         f'fill="none" stroke="#000" stroke-opacity=".45" stroke-width="1.4" opacity="{shown}" '
+                         f'style="{grow}"/>')
+        bx, by, br = bowls[k]
+        rise = d.anim([(0, "opacity:0;transform:translate(0px,8px)"), (t, "opacity:0;transform:translate(0px,8px)"),
+                       (t + 0.12, "opacity:1;transform:translate(0px,4px)"), (t + 1.2, "opacity:0;transform:translate(0px,-24px)"),
+                       (T, "opacity:0;transform:translate(0px,-24px)")], T)
+        marks.append(f'<g class="rise" opacity="{1 if k == last else 0}" style="{rise}">'
+                     f'<g transform="translate({bx - 0.62 * br:.1f} {by - br * squash - 6:.1f})" fill="{c["label"]}">'
+                     f'{NOTE_GLYPH}</g></g>')
+
+    d.add(*back, finger, *front, *marks)
+    return finish(d)
 
 
 # ----------------------------------------------------------------------------
 # Link buttons
 # ----------------------------------------------------------------------------
-def button(theme: str, label: str, slug: str) -> Doc:
+def button(pal: dict, label: str, slug: str) -> Doc:
     H, pad, size = 44, 16, 15
     W = pad + 18 + 10 + SEMI.width(label, size) + pad
-    d = Doc(W, H, theme, label)
+    d = Doc(W, H, pal, label)
     c = d.c
-    d.add(page(d))
+    d.add(page_only(d))
     if d.layout:
         d.add(f'<rect x="0.75" y="0.75" width="{W - 1.5:.1f}" height="{H - 1.5}" rx="4" fill="{c["board"]}" '
               f'stroke="{c["outline"]}" stroke-opacity=".7" stroke-width="1.5"/>')
@@ -868,21 +1508,48 @@ def button(theme: str, label: str, slug: str) -> Doc:
     return d
 
 
-def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    for theme in THEMES:
-        docs = {
-            "banner": banner(theme), "stack": stack(theme), "timeline": timeline(theme),
-            "project-photo-wall": photo_wall(theme), "project-color-connect": color_connect(theme),
-            "project-colour-detector": colour_detector(theme), "project-voice-assistant": voice_assistant(theme),
-            "project-line-follower": line_follower(theme),
-            "link-linkedin": button(theme, "LinkedIn", "linkedin"),
-            "link-stackoverflow": button(theme, "Stack Overflow", "stackoverflow"),
-        }
-        for name, doc in docs.items():
-            path = OUT / f"{name}-{theme}.svg"
-            path.write_text(doc.svg(), encoding="utf-8")
-            print(f"{path.relative_to(HERE.parent)}  {path.stat().st_size / 1024:.1f} KiB")
+# ----------------------------------------------------------------------------
+# Output
+# ----------------------------------------------------------------------------
+def static_images(theme: str) -> dict[str, Doc]:
+    docs = {}
+    for mode, pal in THEMES[theme].items():
+        docs.update({
+            f"banner-{mode}": banner(pal), f"stack-{mode}": stack(pal), f"timeline-{mode}": timeline(pal),
+            f"project-water-bowls-{mode}": water_bowls(pal), f"project-photo-wall-{mode}": photo_wall(pal),
+            f"project-color-connect-{mode}": color_connect(pal),
+            f"project-colour-detector-{mode}": colour_detector(pal),
+            f"project-voice-assistant-{mode}": voice_assistant(pal),
+            f"project-line-follower-{mode}": line_follower(pal),
+            f"link-linkedin-{mode}": button(pal, "LinkedIn", "linkedin"),
+            f"link-stackoverflow-{mode}": button(pal, "Stack Overflow", "stackoverflow"),
+        })
+    return docs
+
+
+def write(docs: dict[str, Doc], out: pathlib.Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for name, doc in docs.items():
+        path = out / f"{name}.svg"
+        path.write_text(doc.svg(), encoding="utf-8")
+        print(f"{path}  {path.stat().st_size / 1024:.1f} KiB")
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description="Make the SVG images for the GitHub profile README.")
+    ap.add_argument("what", nargs="?", choices=("static", "activity", "all"), default="static",
+                    help="static images, the contribution heat map, or both (default: static)")
+    ap.add_argument("--theme", choices=sorted(THEMES), default=DEFAULT_THEME)
+    ap.add_argument("--out", type=pathlib.Path, help="output folder")
+    ap.add_argument("--data", type=pathlib.Path, help="a saved copy of the contributions page, to work offline")
+    ap.add_argument("--user", default=os.environ.get("GITHUB_REPOSITORY_OWNER") or GITHUB_USER)
+    args = ap.parse_args(argv)
+    if args.what in ("static", "all"):
+        write(static_images(args.theme), args.out or OUT)
+    if args.what in ("activity", "all"):
+        cal = contributions(args.user, args.data)
+        write({f"activity-{mode}": activity(pal, cal, args.user) for mode, pal in THEMES[args.theme].items()},
+              args.out or DIST)
 
 
 if __name__ == "__main__":
